@@ -27,6 +27,18 @@ pub struct Settings {
     pub window_y: Option<i32>,
     pub window_width: u32,
     pub window_height: u32,
+    pub stt_model: String,
+    pub llm_model: String,
+    pub tts_model: String,
+    pub voice_tts_feedback: bool,
+    pub voice_confidence_threshold: f64,
+    pub voice_commands_enabled: bool,
+    pub voice_overlay_timeout_seconds: f64,
+    pub voice_input_device: Option<String>,
+    pub voice_output_device: Option<String>,
+    pub tts_voice_id: String,
+    pub voice_ptt_hotkey: String,
+    pub voice_ptt_joystick: String,
 }
 
 impl Default for Settings {
@@ -46,11 +58,45 @@ impl Default for Settings {
             window_y: None,
             window_width: 1280,
             window_height: 760,
+            stt_model: "voxtral-mini-transcribe-3".to_string(),
+            llm_model: "ministral-8b-latest".to_string(),
+            tts_model: "voxtral-mini-tts-3-0".to_string(),
+            voice_tts_feedback: false,
+            voice_confidence_threshold: 0.7,
+            voice_commands_enabled: false,
+            voice_overlay_timeout_seconds: 5.0,
+            voice_input_device: None,
+            voice_output_device: None,
+            tts_voice_id: "voice_592".to_string(),
+            voice_ptt_hotkey: String::new(),
+            voice_ptt_joystick: String::new(),
         }
     }
 }
 
 impl Settings {
+    /// Migre les identifiants de modèles vocaux des versions précédentes
+    /// vers l'allowlist courante (les anciens identifiants sont refusés
+    /// par l'API Mistral).
+    fn migrate_legacy_voice_models(&mut self) {
+        const LEGACY_MODELS: [(&str, &str); 3] = [
+            ("voxtral-small-latest", "voxtral-mini-transcribe-3"),
+            ("voxtral-mini-latest", "voxtral-mini-transcribe-3"),
+            ("voxtral-mini-tts-latest", "voxtral-mini-tts-3-0"),
+        ];
+        for (legacy, current) in LEGACY_MODELS {
+            if self.stt_model == legacy {
+                self.stt_model = current.to_string();
+            }
+            if self.llm_model == legacy {
+                self.llm_model = current.to_string();
+            }
+            if self.tts_model == legacy {
+                self.tts_model = current.to_string();
+            }
+        }
+    }
+
     pub fn validate(&self) -> Result<(), &'static str> {
         if self.start_minimized && self.start_fullscreen {
             return Err("STARTUP_MODE_INVALID");
@@ -79,6 +125,53 @@ impl Settings {
         {
             return Err("MONITOR_ID_INVALID");
         }
+        // Les listes de modèles sont dynamiques (API /v1/models) : on valide
+        // seulement la forme, pas un allowlist figé.
+        for model in [&self.stt_model, &self.llm_model, &self.tts_model] {
+            if model.trim().is_empty() || model.len() > 64 {
+                return Err("VOICE_MODEL_INVALID");
+            }
+        }
+        if !self.voice_confidence_threshold.is_finite()
+            || !(0.0..=1.0).contains(&self.voice_confidence_threshold)
+        {
+            return Err("VOICE_CONFIDENCE_INVALID");
+        }
+        if !self.voice_overlay_timeout_seconds.is_finite()
+            || !(0.0..=60.0).contains(&self.voice_overlay_timeout_seconds)
+        {
+            return Err("VOICE_OVERLAY_TIMEOUT_INVALID");
+        }
+        if self
+            .voice_input_device
+            .as_ref()
+            .is_some_and(|device| device.len() > 256)
+            || self
+                .voice_output_device
+                .as_ref()
+                .is_some_and(|device| device.len() > 256)
+        {
+            return Err("VOICE_DEVICE_INVALID");
+        }
+        if self.tts_voice_id.trim().is_empty() || self.tts_voice_id.len() > 64 {
+            return Err("TTS_VOICE_ID_INVALID");
+        }
+        if !self.voice_ptt_hotkey.trim().is_empty()
+            && crate::ptt::parse_hotkey(&self.voice_ptt_hotkey).is_err()
+        {
+            return Err("PTT_HOTKEY_INVALID");
+        }
+        if self.voice_ptt_hotkey.len() > 64 {
+            return Err("PTT_HOTKEY_INVALID");
+        }
+        if !self.voice_ptt_joystick.trim().is_empty()
+            && crate::ptt::parse_joystick_binding(&self.voice_ptt_joystick).is_err()
+        {
+            return Err("PTT_JOYSTICK_INVALID");
+        }
+        if self.voice_ptt_joystick.len() > 256 {
+            return Err("PTT_JOYSTICK_INVALID");
+        }
         Ok(())
     }
 }
@@ -95,13 +188,16 @@ pub struct SettingsStore {
 
 impl SettingsStore {
     pub fn load(path: PathBuf) -> Result<Self, &'static str> {
-        let value = match fs::read_to_string(&path) {
+        let mut value = match fs::read_to_string(&path) {
             Ok(content) => {
                 serde_json::from_str::<Settings>(&content).map_err(|_| "SETTINGS_READ_ERROR")?
             }
             Err(error) if error.kind() == ErrorKind::NotFound => Settings::default(),
             Err(_) => return Err("SETTINGS_READ_ERROR"),
         };
+        // Migration inconditionnelle : les anciens identifiants de modèles
+        // passent la validation de forme mais sont refusés par l'API.
+        value.migrate_legacy_voice_models();
         value.validate()?;
         Ok(Self {
             inner: Arc::new(SettingsInner {
@@ -197,7 +293,80 @@ mod tests {
         assert_eq!(settings.alert_warning_ratio, 0.25);
         assert_eq!(settings.alert_critical_ratio, 0.10);
         assert!(!settings.start_fullscreen);
+        assert_eq!(settings.stt_model, "voxtral-mini-transcribe-3");
+        assert_eq!(settings.llm_model, "ministral-8b-latest");
+        assert_eq!(settings.tts_model, "voxtral-mini-tts-3-0");
+        assert_eq!(settings.tts_voice_id, "voice_592");
+        assert!(!settings.voice_tts_feedback);
+        assert_eq!(settings.voice_confidence_threshold, 0.7);
+        assert!(!settings.voice_commands_enabled);
+        assert_eq!(settings.voice_overlay_timeout_seconds, 5.0);
         assert!(settings.validate().is_ok());
+    }
+
+    #[test]
+    fn rejects_empty_models_and_invalid_confidence() {
+        let settings = Settings {
+            stt_model: "  ".to_string(),
+            ..Settings::default()
+        };
+        assert_eq!(settings.validate(), Err("VOICE_MODEL_INVALID"));
+        // Les identifiants inconnus sont acceptés : les listes sont dynamiques.
+        let settings = Settings {
+            llm_model: "un-modele-quelconque".to_string(),
+            ..Settings::default()
+        };
+        assert!(settings.validate().is_ok());
+        let settings = Settings {
+            voice_confidence_threshold: 1.5,
+            ..Settings::default()
+        };
+        assert_eq!(settings.validate(), Err("VOICE_CONFIDENCE_INVALID"));
+        let settings = Settings {
+            voice_confidence_threshold: f64::NAN,
+            ..Settings::default()
+        };
+        assert_eq!(settings.validate(), Err("VOICE_CONFIDENCE_INVALID"));
+        let settings = Settings {
+            voice_overlay_timeout_seconds: 61.0,
+            ..Settings::default()
+        };
+        assert_eq!(settings.validate(), Err("VOICE_OVERLAY_TIMEOUT_INVALID"));
+        let settings = Settings {
+            voice_overlay_timeout_seconds: f64::NAN,
+            ..Settings::default()
+        };
+        assert_eq!(settings.validate(), Err("VOICE_OVERLAY_TIMEOUT_INVALID"));
+        let settings = Settings {
+            tts_voice_id: "  ".to_string(),
+            ..Settings::default()
+        };
+        assert_eq!(settings.validate(), Err("TTS_VOICE_ID_INVALID"));
+    }
+
+    #[test]
+    fn validates_ptt_bindings() {
+        let settings = Settings {
+            voice_ptt_hotkey: "Ctrl+Shift+V".to_string(),
+            voice_ptt_joystick: "Throttle - HOTAS Warthog|12".to_string(),
+            ..Settings::default()
+        };
+        assert!(settings.validate().is_ok());
+
+        let settings = Settings {
+            voice_ptt_hotkey: "Ctrl+NotAKey".to_string(),
+            ..Settings::default()
+        };
+        assert_eq!(settings.validate(), Err("PTT_HOTKEY_INVALID"));
+
+        let settings = Settings {
+            voice_ptt_joystick: "SansSeparateur".to_string(),
+            ..Settings::default()
+        };
+        assert_eq!(settings.validate(), Err("PTT_JOYSTICK_INVALID"));
+
+        // Vide = désactivé, toujours valide.
+        assert!(Settings::default().validate().is_ok());
     }
 
     #[test]
@@ -254,6 +423,33 @@ mod tests {
         .expect("write legacy settings");
         let loaded = SettingsStore::load(path.clone()).expect("load legacy settings");
         assert!(!loaded.get().start_fullscreen);
+        assert_eq!(loaded.get().stt_model, "voxtral-mini-transcribe-3");
+        assert!(!loaded.get().voice_tts_feedback);
+        fs::remove_dir_all(path.parent().expect("temporary parent")).expect("cleanup");
+    }
+
+    #[test]
+    fn legacy_voice_models_are_migrated_on_load() {
+        let path = temporary_path();
+        fs::create_dir_all(path.parent().expect("temporary parent")).expect("temporary directory");
+        let mut value = serde_json::to_value(Settings::default()).expect("settings JSON value");
+        let object = value.as_object_mut().expect("settings object");
+        object.insert(
+            "stt_model".to_string(),
+            serde_json::json!("voxtral-small-latest"),
+        );
+        object.insert(
+            "tts_model".to_string(),
+            serde_json::json!("voxtral-mini-tts-latest"),
+        );
+        fs::write(
+            &path,
+            serde_json::to_vec_pretty(&value).expect("legacy JSON"),
+        )
+        .expect("write legacy settings");
+        let loaded = SettingsStore::load(path.clone()).expect("load legacy settings");
+        assert_eq!(loaded.get().stt_model, "voxtral-mini-transcribe-3");
+        assert_eq!(loaded.get().tts_model, "voxtral-mini-tts-3-0");
         fs::remove_dir_all(path.parent().expect("temporary parent")).expect("cleanup");
     }
 
@@ -301,6 +497,7 @@ mod tests {
         let serialized = fs::read_to_string(&path).expect("settings JSON");
         assert!(!serialized.contains("frame"));
         assert!(!serialized.contains("passphrase"));
+        assert!(!serialized.contains("api_key"));
         fs::remove_dir_all(path.parent().expect("temporary parent")).expect("cleanup");
     }
 }

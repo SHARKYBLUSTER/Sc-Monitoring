@@ -7,6 +7,7 @@ import type {
   MonitoringSnapshot,
   Settings,
 } from "../types";
+import { LLM_MODELS, STT_MODELS, TTS_MODELS, TTS_VOICES_V3 } from "../types";
 import { DEFAULT_SETTINGS } from "./defaults";
 
 let settings = { ...DEFAULT_SETTINGS };
@@ -343,4 +344,57 @@ export const mockApi: AppApi = {
   async disconnect() { connection = "OFFLINE"; },
   async toggleFullscreen() { throw new Error("Plein écran Windows disponible uniquement dans Tauri"); },
   async quit() { throw new Error("Arrêt Windows disponible uniquement dans Tauri"); },
+  async getMistralCredentialState() { return { configured: false }; },
+  async setMistralApiKey() { throw new Error("Clé API disponible uniquement dans Tauri"); },
+  async clearMistralApiKey() { throw new Error("Clé API disponible uniquement dans Tauri"); },
+  async testMistralApiKey() { throw new Error("Clé API disponible uniquement dans Tauri"); },
+  async startVoiceCapture() { /* capture simulée en mode navigateur */ },
+  async stopVoiceCapture() {
+    return {
+      ok: true,
+      text: "Transcription simulée : « affiche la vue connexion » (mode navigateur, aucune audio réelle).",
+      command: null,
+    };
+  },
+  async speakText() {
+    return { device: "Casque simulé", duration_ms: 1200, mime: "audio/wav" };
+  },
+  async getAudioDevices() {
+    return {
+      inputs: ["Micro simulé (mode navigateur)"],
+      outputs: ["Casque simulé (mode navigateur)", "Haut-parleurs simulés"],
+    };
+  },
+  async testMicrophone() {
+    return { peak: 0.42, duration_ms: 2000, device: "Micro simulé (mode navigateur)" };
+  },
+  async getJoysticks() {
+    return ["Manette simulée (mode navigateur)"];
+  },
+  async captureNextHotkey() {
+    return "Ctrl+Shift+V";
+  },
+  async captureNextJoystickButton() {
+    return "Manette simulée (mode navigateur)|0";
+  },
+  async getPttStatus() {
+    return {
+      keyboard_hook: "actif",
+      keyboard_error: null,
+      keyboard_events: 0,
+      last_vk: null,
+      joystick_listener: "actif",
+      joystick_error: null,
+    };
+  },
+  async getMistralModels() {
+    return {
+      llm: [...LLM_MODELS],
+      stt: [...STT_MODELS],
+      tts: [...TTS_MODELS],
+    };
+  },
+  async getMistralVoices() {
+    return [...TTS_VOICES_V3];
+  },
 };

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { AlertStrip } from "./components/AlertStrip";
 import { ViewMenu } from "./components/ViewMenu";
 import { VitalConstants } from "./components/VitalConstants";
+import { VoiceOverlay } from "./components/VoiceOverlay";
 import { api, errorMessage, isMock, onViewRequested } from "./services/api";
 import { DEFAULT_SETTINGS } from "./services/defaults";
 import { headerModeFor, viewForContext, type Navigation } from "./state/navigation";
@@ -184,6 +185,8 @@ export default function App() {
         <AlertStrip snapshot={snapshot} />
         <span className="app-footer-sdk">{snapshot.sdk_schema} · {snapshot.sdk_tag}</span>
       </footer>
+
+      <VoiceOverlay timeoutSeconds={settings?.voice_overlay_timeout_seconds ?? 5} />
     </div>
   );
 }

@@ -3,8 +3,10 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-use sc_telemetry_client::{backoff_delay, connect, service_client, Passphrase};
-use sc_telemetry_proto::v1::TelemetryStreamRequest;
+use sc_telemetry_client::{
+    backoff_delay, connect, service_client, trigger_game_action, ClientError, Passphrase,
+};
+use sc_telemetry_proto::v1::{TelemetryStreamRequest, TriggerGameActionStatus};
 use tokio::{
     sync::{mpsc, oneshot},
     task::JoinHandle,
@@ -430,6 +432,47 @@ async fn probe_stream(addr: &str, passphrase: &Passphrase) -> Result<(), String>
     }
 }
 
+/// Code stable d'un statut `TriggerGameAction` renvoyé par le jeu.
+pub fn trigger_status_code(status: TriggerGameActionStatus) -> &'static str {
+    match status {
+        TriggerGameActionStatus::Ok => "TRIGGER_OK",
+        TriggerGameActionStatus::UnknownAction => "TRIGGER_UNKNOWN_ACTION",
+        TriggerGameActionStatus::MapInactive => "TRIGGER_MAP_INACTIVE",
+        TriggerGameActionStatus::RateLimited => "TRIGGER_RATE_LIMITED",
+        TriggerGameActionStatus::Failed => "TRIGGER_FAILED",
+        TriggerGameActionStatus::HoldNotAllowed => "TRIGGER_HOLD_NOT_ALLOWED",
+        TriggerGameActionStatus::Filtered => "TRIGGER_FILTERED",
+        TriggerGameActionStatus::Unspecified => "TRIGGER_UNSPECIFIED",
+    }
+}
+
+/// Déclenche UNE action du jeu via `TriggerGameAction` sur une connexion
+/// éphémère dédiée (jamais sur le lien du stream de télémétrie, qui reste
+/// strictement en lecture seule). Réservé au chemin « commandes vocales » :
+/// l'action a déjà été validée contre l'allowlist fixe de `commands` et le
+/// seuil de confiance. Un statut de refus du jeu est un résultat, pas une
+/// erreur de transport.
+pub async fn trigger_action(
+    addr: &str,
+    stored: &Zeroizing<String>,
+    action: &str,
+) -> Result<TriggerGameActionStatus, String> {
+    let parsed = Passphrase::parse(stored).map_err(|_| "PASSPHRASE_INVALID".to_string())?;
+    let passphrase = parsed.ok_or_else(|| "PASSPHRASE_REQUIRED".to_string())?;
+    let link = connect(addr, Some(&passphrase))
+        .await
+        .map_err(|error| match error {
+            ClientError::Unauthenticated => "UNAUTHENTICATED".to_string(),
+            _ => "GAME_CONNECT_ERROR".to_string(),
+        })?;
+    trigger_game_action(&link, action, None)
+        .await
+        .map_err(|error| match error {
+            ClientError::Unauthenticated => "UNAUTHENTICATED".to_string(),
+            _ => "GAME_TRIGGER_ERROR".to_string(),
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -517,6 +560,58 @@ mod tests {
         let _ = task.await;
         assert_eq!(mock.counters().stream_opens, 1);
         assert_no_action_calls(&mock);
+        mock.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn trigger_action_fires_an_allowlisted_action_on_an_ephemeral_link() {
+        let mock = MockServer::builder()
+            .passphrase("mock")
+            .actions([("v_lights", "lights_controller")])
+            .start()
+            .await;
+        let stored = Zeroizing::new("mock".to_string());
+        let status = trigger_action(&mock.addr().to_string(), &stored, "v_lights")
+            .await
+            .expect("trigger");
+        assert_eq!(status, TriggerGameActionStatus::Ok);
+        assert_eq!(trigger_status_code(status), "TRIGGER_OK");
+        assert_eq!(mock.counters().trigger_calls, vec!["v_lights".to_string()]);
+        // La connexion éphémère ne doit ouvrir aucun stream de télémétrie.
+        assert_eq!(mock.counters().stream_opens, 0);
+        mock.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn trigger_action_surfaces_the_game_refusal_status() {
+        let mock = MockServer::builder()
+            .passphrase("mock")
+            .actions([("v_lights", "lights_controller")])
+            .trigger_status_for("v_lights", TriggerGameActionStatus::RateLimited)
+            .start()
+            .await;
+        let stored = Zeroizing::new("mock".to_string());
+        let status = trigger_action(&mock.addr().to_string(), &stored, "v_lights")
+            .await
+            .expect("trigger");
+        assert_eq!(status, TriggerGameActionStatus::RateLimited);
+        assert_eq!(trigger_status_code(status), "TRIGGER_RATE_LIMITED");
+        mock.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn trigger_action_rejects_a_wrong_passphrase() {
+        let mock = MockServer::builder()
+            .passphrase("mock")
+            .actions([("v_lights", "lights_controller")])
+            .start()
+            .await;
+        let stored = Zeroizing::new("wrong".to_string());
+        let error = trigger_action(&mock.addr().to_string(), &stored, "v_lights")
+            .await
+            .expect_err("wrong passphrase");
+        assert_eq!(error, "UNAUTHENTICATED");
+        assert!(mock.counters().trigger_calls.is_empty());
         mock.shutdown().await;
     }
 

@@ -5,7 +5,7 @@
 - Plateforme cible : Windows 10/11 x64, Tauri 2, Rust, React et TypeScript
 - Statut : référence pour faire évoluer le code actuel
 
-Ce document décrit l’implémentation actuelle. Les documents `01` à `05` sont des archives historiques ; en cas de contradiction, le code, les tests de contrat et ce guide priment.
+Ce document décrit l’implémentation actuelle. Les documents `01` à `05` sont des archives historiques ; en cas de contradiction, le code, les tests de contrat et ce guide priment. La liste des commandes vocales accessibles (par catégorie, avec phrase d’exemple) est dans [`07-reference-commandes-vocales.md`](07-reference-commandes-vocales.md).
 
 ## 1. Prérequis et versions de référence
 
@@ -61,6 +61,11 @@ src-tauri/src/telemetry.rs       supervisor, connexion, retry et probe du secret
 src-tauri/src/state.rs           CurrentState, séquences, fraîcheur et alertes
 src-tauri/src/context.rs         détection du contexte et stabilisateur 250 ms
 src-tauri/src/snapshot.rs        allowlist catalogue, mapping et DTO sérialisé
+src-tauri/src/mistral.rs         client API Mistral (STT, TTS, classification LLM, test de clé), HTTPS sortant uniquement
+src-tauri/src/commands.rs        phase 2 vocale : allowlists fixes (vues, actions jeu), prompt LLM, parsing et validation d'intention
+src-tauri/src/voice.rs           capture micro push-to-talk sur thread dédié, mixdown mono et WAV
+src-tauri/src/audio.rs           périphériques audio (mic/casque), lecture TTS rodio sur sortie choisie
+src-tauri/src/ptt.rs             push-to-talk global : polling clavier GetAsyncKeyState + manettes gilrs, dispatcher (capture, transcription, commandes phase 2)
   │ commande IPC get_snapshot, polling 2/5/10 Hz
   ▼
 src/state/useMonitoring.ts       polling, canaux d’erreur, retries et fraîcheur
@@ -71,9 +76,9 @@ src/services/api.ts             commandes Tauri et bascule vers mockApi hors Tau
 
 Autres responsabilités :
 
-- `src-tauri/src/main.rs` : setup Tauri et 13 commandes IPC ;
+- `src-tauri/src/main.rs` : setup Tauri et 28 commandes IPC ;
 - `src-tauri/src/settings.rs` : préférences validées et écriture atomique ;
-- `src-tauri/src/credentials.rs` : Windows Credential Manager via `keyring` ;
+- `src-tauri/src/credentials.rs` : Windows Credential Manager via `keyring` (passphrase telemetry et clé API Mistral) ;
 - `src-tauri/src/windows.rs` : écrans, DPI, placement, plein écran et tray ;
 - `src-tauri/src/logging.rs` : événements techniques sur `stderr` uniquement ;
 - `src/state/navigation.ts` : destinations React, routage automatique et mode de header ;
@@ -86,12 +91,11 @@ Il n’y a pas d’historique persisté ni de mini-courbes actives. Seules les p
 
 ### 4.1 Lecture seule et secret
 
-- Seul endpoint : `127.0.0.1:2942`.
-- Seuls appels SDK : `connect` puis `service_client(...).telemetry_stream(...)`.
-- Interdits : `TriggerGameAction`, `ListTriggerableActions`, `stream::spawn` et toute commande frontend équivalente.
+- Seul endpoint telemetry : `127.0.0.1:2942`.
+- Seuls appels SDK : `connect` puis `service_client(...).telemetry_stream(...)` pour la télémétrie (strictement lecture seule), et `trigger_game_action` **uniquement** dans le chemin « commandes vocales » phase 2 (connexion éphémère dédiée, allowlist fixe de `commands.rs`, réglage `voice_commands_enabled` actif, seuil de confiance appliqué — décision produit assumée sans confirmation par commande). Restent interdits partout : `ListTriggerableActions`, `stream::spawn`, toute commande frontend équivalente hors de ce chemin, et toute action sur une autre application ou l'OS.
 - Ne pas modifier le checkout du SDK. Toute mise à jour de tag doit être décidée, testée et documentée séparément.
-- Credential Manager : service `com.scmonitoring.local.telemetry`, compte `local-telemetry`.
-- Ne jamais journaliser la passphrase, les frames brutes ou leur contenu.
+- Credential Manager : service `com.scmonitoring.local.telemetry`, compte `local-telemetry` (passphrase) ; service `com.scmonitoring.local.mistral`, compte `mistral-api-key` (clé API Mistral).
+- Ne jamais journaliser la passphrase, la clé API, les frames brutes ou leur contenu.
 
 ### 4.2 États de connexion
 
@@ -126,6 +130,23 @@ Le test de l’identifiant enregistré est borné par un timeout global de 10 s 
 - Zéro reste une valeur valide lorsque le SDK le fournit réellement.
 - Les seuils de boost restent : bleu `> 0.9`, jaune `0.5` à `0.9`, orange `>= 0.3` et `< 0.5`, rouge `< 0.3` ; `critical === true` force le rouge clignotant.
 - Les règles de dangerosité et de couleur sont dans `src/services/danger.ts`, `vitals.ts` et `combat.ts`, avec leurs tests.
+
+### 4.5 Commandes vocales — phase 1 (socle, sans action sur le jeu)
+
+- Capture micro push-to-talk : `start_voice_capture` / `stop_voice_capture` sur le micro choisi (`voice_input_device`, défaut système si `null`). Le stream cpal/WASAPI vit dans un thread dédié (le type `cpal::Stream` n'est pas `Send` sous Windows) ; démarrage fail-fast via un canal de prêt, arrêt bref via `spawn_blocking`. Capture bornée à 30 s, mixdown mono, WAV 16 bits (`voice.rs`).
+- `get_audio_devices` énumère micros et sorties audio (`audio.rs`, via rodio/cpal) ; `test_microphone` capture 2 s sur le micro enregistré et renvoie le niveau crête (`MicTest`).
+- `stop_voice_capture` rééchantillonne le mono à 16 kHz (`resample_linear`, `STT_SAMPLE_RATE`) puis envoie le WAV à `POST /v1/audio/transcriptions` (modèle `stt_model` = `voxtral-mini-transcribe-3`, seul identifiant valide pour cet endpoint) et renvoie le texte transcrit. `speak_text` appelle `POST /v1/audio/speech` avec `response_format: "wav"`, le modèle `tts_model` (`voxtral-mini-tts-3-0`/`3-1`) et le **`voice_id` obligatoire** (`tts_voice_id`, défaut `voice_592`) ; l'endpoint renvoie du **JSON avec l'audio WAV en base64 dans le champ `audio_data`** (content-type `application/json`), que `extract_audio_bytes` décode avant lecture — puis **joue l'audio dans Rust** (rodio) sur la sortie choisie (`voice_output_device`) et renvoie `{ device, duration_ms, mime }` — plus de lecture Web Audio côté frontend. `test_mistral_api_key` fait un `GET /v1/models` (timeout 10 s, 30 s pour STT/TTS) ; avec un paramètre `api_key` fourni, elle teste cette clé **sans l'enregistrer** (test éphémère). Les erreurs API incluent le status HTTP et un extrait tronqué (160 caractères) du corps de réponse, renvoyé à l'UI pour diagnostic (jamais journalisé ; les corps d'erreur Mistral ne contiennent pas la clé).
+- La clé API Mistral vit uniquement dans le Credential Manager Windows (service `com.scmonitoring.local.mistral`, compte `mistral-api-key`, valeur `Zeroizing`). Jamais dans `settings.json`, jamais journalisée, jamais dans un fixture ou un test. Seules erreurs exposées : codes non sensibles `MISTRAL_*`, `VOICE_*` et `AUDIO_*`. Les résultats de test (clé valide/invalide horodatée, niveau crête micro, périphérique de lecture TTS, transcription ou échec) s'affichent dans des **zones de statut persistantes au voisinage des boutons** — les bandeaux globaux en haut de page ne suffisaient pas en usage réel. Toute la partie vocale est regroupée dans **une seule carte** « Commandes vocales (IA Mistral) » de la vue Réglages, dans l'ordre : **clé API Mistral en premier**, puis modèles/voix, périphériques, feedback TTS et seuil, tests audio, push-to-talk souris, bindings globaux (avec bouton « Effacer les raccourcis » qui vide les deux champs, activation après sauvegarde) et le bouton « Enregistrer les réglages » en bas de carte, sous les détections ; les boutons d'action de la carte sont en `type="button"` pour ne pas soumettre le formulaire. Côté CSS, chaque groupe label+contrôle vit dans son **propre** `.settings-fields` (grille 2 colonnes) et les en-têtes de section, `credential-box`, `button-row` et notices restent **hors grille** — un premier jet avec une grille unique avait décalé les labels par rapport à leurs contrôles.
+- Réglages vocaux (schéma plat) : `stt_model`, `llm_model`, `tts_model` (identifiants libres non vides, 64 caractères max — **listes dynamiques** via `get_mistral_models` qui appelle `GET /v1/models` et classe les modèles par usage avec `classify_models` : parsing défensif des deux formes de `capabilities` (objet booléen / tableau de chaînes) croisé avec les préfixes d'identifiant, exclusion des modèles `archived`/`deprecated` ; repli sur les constantes `STT_MODELS`/`LLM_MODELS`/`TTS_MODELS` de `src/types.ts` si l'API est injoignable), `tts_voice_id` (voix prédéfinie Mistral, défaut `voice_592`, 64 caractères max, non vide — **liste dynamique** via `get_mistral_voices` qui appelle `GET /v1/audio/voices?limit=200` avec parsing défensif `classify_voices` ; l'UI filtre les voix par **famille** avec `compatibleVoices`/`voiceMatchesModel` de `src/types.ts` : les modèles « tts-3 » n'acceptent que le catalogue Voxtral 3 (ids `voice_xxx`), les autres le catalogue Voxtral 2, et une voix d'une autre famille provoque l'erreur API 3051 « The requested voice is not available for this model » ; repli sur les constantes `TTS_VOICES_V3`/`TTS_VOICES_V2` via `voicesForModel` si l'API est injoignable, valeur hors liste préservée comme option « personnalisée » sans correction automatique au chargement, et remplacement automatique par la première voix compatible quand le modèle TTS change), `voice_tts_feedback` (défaut `false`), `voice_confidence_threshold` (défaut `0.7`, borné 0–1), `voice_commands_enabled` (défaut `false` — interrupteur général de la phase 2), `voice_overlay_timeout_seconds` (défaut `5`, borné 0–60, `0` = persistant — délai d'effacement automatique du retour vocal global), `voice_input_device` / `voice_output_device` (noms de périphériques, `null` = défaut système, 256 caractères max), `voice_ptt_hotkey` / `voice_ptt_joystick` (bindings PTT, voir 4.6). Un fichier legacy sans ces champs charge les défauts (`serde(default)`) et `migrate_legacy_voice_models` remplace inconditionnellement les anciens identifiants de modèles au chargement.
+- **Phase 2 des commandes vocales (implémentée)** : quand `voice_commands_enabled` est actif, le dispatcher (`ptt.rs`) enchaîne après la transcription : (1) `MistralClient::classify_intent` appelle `POST /v1/chat/completions` (modèle `llm_model`, `response_format: json_object`, température 0) avec le system prompt de `commands::build_system_prompt` qui impose un JSON strict `{"action", "confidence"}` limité aux allowlists ; (2) `commands::parse_chat_intent` parse défensivement la réponse (content JSON parfois entouré de balises markdown) ; (3) `commands::resolve_command` re-valide côté Rust : action « none » → `VOICE_NO_ACTION_MATCH`, confiance sous `voice_confidence_threshold` → `VOICE_CONFIDENCE_LOW`, id hors allowlists → `VOICE_ACTION_NOT_ALLOWED` ; (4) exécution : navigation via l'événement Tauri existant `view-requested` (déjà écouté par `App.tsx`, ids de `VIEW_IDS` alignés sur `NAVIGATION` par un test de contrat) ou action jeu via `telemetry::trigger_action` — connexion éphémère `connect` + `trigger_game_action(link, action, None)` sur `127.0.0.1:2942` avec la passphrase du Credential Store, jamais sur le lien du stream telemetry ; le statut du jeu (`TriggerGameActionStatus`) est mappé en code stable (`TRIGGER_OK`, `TRIGGER_UNKNOWN_ACTION`, `TRIGGER_RATE_LIMITED`, etc.) ; (5) feedback TTS optionnel si `voice_tts_feedback` (une erreur de synthèse ne masque jamais le résultat). Le payload `voice-result` gagne un champ optionnel `command` (description de l'action ou code d'erreur) affiché sous la transcription dans la carte Réglages ; absent, le comportement phase 1 est inchangé. Côté jeu, l'option `server.game.telemetry.trigger.actions.enabled = 1` doit être activée et la passphrase telemetry enregistrée. Licence SDK : seules les actions délibérément déclenchées par le joueur sont permises — le push-to-talk est ce cas. Tests : parsing/validation en fonctions pures testées unitairement, chemin `trigger_action` testé contre `sc-telemetry-mock` (aucun test contre le jeu réel sans demande explicite). Les tests micro/TTS utilisent les périphériques **enregistrés** : après un changement de périphérique, il faut sauver les réglages avant de retester.
+- Allowlist des actions jeu (fixe dans `commands::GAME_ACTIONS`) : **les 193 actions du snapshot officiel `actions.toml` du plugin `cig-oss/sc-stardeck-plugin`**, groupées par catégorie dans le prompt LLM (3-tuple id/label/catégorie française). Inclut les 4 actions destructrices marquées `hold_to_confirm` par CIG (`v_self_destruct`, `v_eject`, `v_emergency_exit`, `v_jettison_volatile_cargo`) — **décision explicite de l'utilisateur**, assumée : le chemin vocal tire au relâchement du PTT sans maintien, le seuil de confiance LLM est la seule garantie. Le jeu reste l'autorité à l'exécution et `ListTriggerableActions` est interdit dans l'application : un id refusé remonte `TRIGGER_UNKNOWN_ACTION` dans l'UI, sans effet de bord. Pour modifier la liste, se synchroniser avec le snapshot `actions.toml` du plugin StarDeck officiel ou faire confirmer un id par l'utilisateur contre son jeu. La liste complète documentée avec phrases d'exemple est dans `docs/07-reference-commandes-vocales.md`.
+- **Retour vocal global (overlay)** : `src/components/VoiceOverlay.tsx`, rendu dans `App.tsx` quelle que soit la vue, affiche « Écoute en cours… » dès le début d'une commande vocale puis la transcription et l'issue (`Transcription : …` / `Commande : …`), centré à l'écran (`position: fixed`, `pointer-events: none`, `aria-live="polite"` — pas de `role="status"` pour ne pas entrer en conflit avec les notices des vues). Effacement automatique après `voice_overlay_timeout_seconds` (0 = persistant jusqu'à la commande suivante) ; une nouvelle écoute efface le résultat précédent. Le pipeline post-capture est **partagé** entre le dispatcher PTT global et les commandes IPC du bouton « Maintenir pour parler » via `ptt::process_capture` (pub) : les deux chemins émettent les mêmes événements `voice-capturing` / `voice-result` et appliquent la phase 2 — `stop_voice_capture` renvoie désormais le `VoiceResultPayload` complet au lieu du seul texte.
+
+### 4.6 Push-to-talk global (raccourci clavier et bouton manette)
+
+- `ptt.rs` : clavier via **polling `GetAsyncKeyState`** sur thread dédié (toutes les 10 ms, ~90 VK suivis : modificateurs, lettres, chiffres, F1-F12, touches nommées) — global, **sans focus**, sans hook ni boucle de messages (un premier jet par hook `WH_KEYBOARD_LL` a été abandonné après des échecs de détection en conditions réelles). Un thread gilrs (backend WGI `RawGameController`, qui voit les périphériques HID génériques type HOTAS/T-Rudder) surveille les boutons manette. Les deux envoient `Start`/`Stop` à un **dispatcher unique** (tâche async Tauri) qui pilote `VoiceCapture` + transcription et émet les événements Tauri « voice-capturing » (bool) et « voice-result » (`{ ok, text }`) écoutés par la vue Réglages.
+- Bindings dans les réglages : `voice_ptt_hotkey` (format « Ctrl+Shift+V », modificateurs Ctrl/Alt/Shift/Win + une touche ; parseur pur `parse_hotkey` testé unitairement, validation `PTT_HOTKEY_INVALID`) et `voice_ptt_joystick` (format « Nom du périphérique|code », le code étant le code brut gilrs `Code::into_u32()` du bouton, capturé automatiquement ; validation `PTT_JOYSTICK_INVALID`). Vide = désactivé. Les listeners relisent les réglages à chaque événement : un changement prend effet après sauvegarde, sans redémarrage.
+- Commandes IPC : `get_joysticks` (liste des manettes détectées), `capture_next_hotkey` et `capture_next_joystick_button` (boutons « Détecter » de l'UI, timeout 10 s, erreur `PTT_CAPTURE_TIMEOUT`), `get_ptt_status` (état des écouteurs + compteur de touches clavier détectées et dernier VK, affiché dans l'UI avec bouton « Actualiser » — la release n'a pas de console, les logs stderr y sont invisibles).
 
 ## 5. Contrats sérialisés
 
@@ -165,20 +186,37 @@ Le schéma est **plat** et refuse les champs inconnus (`deny_unknown_fields`). I
   "window_x": null,
   "window_y": null,
   "window_width": 1280,
-  "window_height": 760
+  "window_height": 760,
+  "stt_model": "voxtral-mini-transcribe-3",
+  "llm_model": "ministral-8b-latest",
+  "tts_model": "voxtral-mini-tts-3-0",
+  "voice_tts_feedback": false,
+  "voice_confidence_threshold": 0.7,
+  "voice_commands_enabled": false,
+  "voice_overlay_timeout_seconds": 5,
+  "voice_input_device": null,
+  "voice_output_device": null,
+  "tts_voice_id": "voice_592",
+  "voice_ptt_hotkey": "",
+  "voice_ptt_joystick": ""
 }
 ```
 
-`polling_hz` accepte `2`, `5` ou `10`. L’écriture utilise un fichier temporaire puis un renommage. `update_preferences` préserve le placement plus récent. Sauvegarder le fichier avant toute migration manuelle et ne pas lui ajouter les anciens champs imbriqués des archives.
+`polling_hz` accepte `2`, `5` ou `10`. Les modèles vocaux ne sont plus allowlistés statiquement : les listes affichées dans l'UI proviennent de `get_mistral_models` (API `/v1/models`), avec repli sur les constantes de `src/types.ts` ; la validation backend vérifie seulement la forme (non vide, 64 caractères max). `voice_confidence_threshold` est borné entre 0 et 1, `voice_overlay_timeout_seconds` entre 0 et 60 (`VOICE_OVERLAY_TIMEOUT_INVALID` sinon), et `voice_input_device` / `voice_output_device` sont des noms de périphériques (256 caractères max, `null` = défaut système). Au chargement, `migrate_legacy_voice_models` remplace inconditionnellement les anciens identifiants (`voxtral-small-latest`, `voxtral-mini-latest`, `voxtral-mini-tts-latest`) par les identifiants courants — un fichier d'une version précédente reste donc lisible et utilisable. L'écriture utilise un fichier temporaire puis un renommage. `update_preferences` préserve le placement plus récent. Sauvegarder le fichier avant toute migration manuelle et ne pas lui ajouter les anciens champs imbriqués des archives. La clé API Mistral n'appartient **pas** à ce fichier : elle reste dans le Credential Manager Windows.
 
 ### 5.3 IPC
 
-Les 13 commandes actuelles sont :
+Les 28 commandes actuelles sont :
 
 ```text
 get_snapshot, get_settings, save_settings, get_monitors, place_window,
 get_credential_state, set_passphrase, clear_passphrase, test_saved_passphrase,
-connect, disconnect, toggle_fullscreen, quit_app
+connect, disconnect, toggle_fullscreen, quit_app,
+get_mistral_credential_state, set_mistral_api_key, clear_mistral_api_key,
+test_mistral_api_key, start_voice_capture, stop_voice_capture, speak_text,
+get_audio_devices, test_microphone,
+get_joysticks, capture_next_hotkey, capture_next_joystick_button, get_ptt_status,
+get_mistral_models, get_mistral_voices
 ```
 
 `src/services/contracts.test.ts` compare les noms dans `main.rs` et `api.ts`, ainsi que l’ordre des destinations dans `navigation.ts` et `windows.rs`.
@@ -256,6 +294,7 @@ Le ZIP contient aussi `AGENTS.md`, les documents `docs/` et le README du prototy
 
 ## 9. Travail restant explicitement ouvert
 
+- ~~Implémenter la phase 2 des commandes vocales~~ — **fait** : voir la section Réglages vocaux ci-dessus (classification LLM, allowlists de `commands.rs`, `TriggerGameAction` sur connexion éphémère, seuil de confiance, feedback TTS, interrupteur `voice_commands_enabled`).
 - Décider si l’adaptateur Protobuf exigé par l’ancienne baseline doit être implémenté : les types SDK sont encore importés directement dans `telemetry.rs`, `state.rs`, `context.rs` et `snapshot.rs`.
 - Ajouter un backend `keyring` simulé pour tester `credentials.rs`, puis valider le Credential Manager réel manuellement.
 - Étendre les fixtures partagées aux snapshots peuplés (`FieldReading`, armes, contrat et alertes) ; le fixture actuel verrouille le snapshot vide.

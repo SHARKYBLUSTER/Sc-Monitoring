@@ -25,6 +25,8 @@ vi.mock("./services/api", () => ({
   errorMessage: (cause: unknown) => cause instanceof Error ? cause.message : String(cause),
   isMock: false,
   onViewRequested: () => Promise.resolve(() => undefined),
+  onVoiceCapturing: () => Promise.resolve(() => undefined),
+  onVoiceResult: () => Promise.resolve(() => undefined),
 }));
 
 async function advance(ms: number) {

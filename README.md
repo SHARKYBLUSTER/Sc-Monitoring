@@ -1,6 +1,6 @@
 # SC Monitoring — MVP local
 
-Application Windows personnelle de monitoring **en lecture seule** pour Star Citizen.
+Application Windows personnelle de monitoring **en lecture seule** pour Star Citizen, avec **commandes vocales** (IA Mistral) pouvant déclencher des actions du jeu via une allowlist fixe.
 Projet indépendant et non officiel, gratuit et non commercial, non affilié, non approuvé et non supporté par RSI ou Cloud Imperium Games.
 
 **Version courante : `1.0.0-beta.1` (Beta 1.0).**
@@ -14,6 +14,7 @@ L’interface lit la version depuis `package.json` via `src/services/version.ts`
 ## Documentation du projet
 
 - **Référence courante pour développer :** [docs/06 — Guide de développement](docs/06-guide-developpement.md).
+- **Commandes vocales (liste complète avec phrases d’exemple) :** [docs/07 — Référence des commandes vocales](docs/07-reference-commandes-vocales.md).
 - **Contraintes pour les agents :** [AGENTS.md](AGENTS.md).
 - **Index et statut des documents :** [docs/README.md](docs/README.md). Les documents `docs/01` à `docs/05` sont des archives historiques et ne doivent pas servir de contrat courant.
 
@@ -21,8 +22,8 @@ L’interface lit la version depuis `package.json` via `src/services/version.ts`
 
 - Tauri 2, Rust, React et TypeScript ; interface locale sans service distant.
 - Connexion uniquement à `127.0.0.1:2942` avec le SDK `sc-5.0.4`.
-- Appels SDK limités à `connect` et `service_client(...).telemetry_stream(...)`.
-- Aucun appel à `TriggerGameAction`, `ListTriggerableActions` ou `stream::spawn`.
+- Appels SDK telemetry limités à `connect` et `service_client(...).telemetry_stream(...)` — la télémétrie reste strictement en lecture seule.
+- `TriggerGameAction` autorisé **uniquement** dans le chemin « commandes vocales » (allowlist fixe côté Rust, réglage `voice_commands_enabled`, seuil de confiance LLM) ; `ListTriggerableActions` et `stream::spawn` restent interdits partout.
 - Dernière frame en mémoire, snapshot compact interrogé à 2, 5 ou 10 Hz.
 - Contextes et stabilisateur de 250 ms repris du prototype M0, avec le contexte `QUANTUM` ajouté pour Quantum/QT.
 - Fraîcheur `FRESH` tant qu’une nouvelle séquence arrive en moins de 5 s, `STALE` après 5 s sans progression. `last_progress_unix_ms` distingue la progression de la simple réception d’une frame répétée ; un minuteur frontend applique l’échéance indépendamment du polling. Les vues de monitoring et leurs jauges sont grisées avec un bandeau explicite en `STALE` ou `UNKNOWN`, tandis que Connexion et Réglages restent lisibles.
@@ -53,6 +54,7 @@ Aucune frame, aucun événement, aucun contrat et aucune statistique de session 
 - Microsoft Edge WebView2 Runtime déjà installé.
 - Star Citizen avec la telemetry activée.
 - La passphrase affichée dans le jeu sous **Options > Comms, FOIP, VR & Head Tracking**.
+- Pour les commandes vocales : une clé API Mistral (console.mistral.ai) et, pour les actions du jeu, l’option `server.game.telemetry.trigger.actions.enabled = 1` activée dans Star Citizen.
 - Pour recompiler : Node.js, Rust MSVC et les outils C++ Visual Studio.
 
 Ne communiquez la passphrase à personne et ne la collez pas dans un chat.
@@ -180,6 +182,17 @@ Les intervalles utilisent la notation française : `[a ; b]` inclut les deux bor
 L’icône de la zone de notification contient le sous-menu **Vues** et les commandes **Afficher**, **Réduire**, **Basculer le plein écran** et **Quitter**. Cette dernière termine réellement l’application, même si la réduction dans la zone de notification est activée. Le réglage **Démarrer en plein écran Windows** applique le plein écran natif au prochain lancement sur l’écran sélectionné ; il est incompatible avec le démarrage réduit. La taille et la position fenêtrées sont conservées pendant les transitions plein écran.
 
 La fermeture de la fenêtre réduit dans cette zone par défaut ; ce comportement est modifiable dans les réglages. Dans **Écrans Windows**, les résolutions, origines et zones utiles sont affichées en pixels physiques. Le placement tient compte de la barre des tâches et borne la fenêtre à la zone utile de l’écran cible, y compris avec des coordonnées négatives ou un écran 1024 × 600. Le minimum de 800 × 500 est appliqué en pixels physiques et les changements de DPI conservent la géométrie actuelle.
+
+## Commandes vocales (IA Mistral)
+
+L’application peut transcrire votre voix et exécuter des commandes dans Star Citizen ou dans l’interface, via l’API Mistral (Voxtral pour la transcription et la synthèse vocale, un modèle LLM Mistral pour classifier l’intention).
+
+1. Dans **Vues > Réglages**, carte **Commandes vocales (IA Mistral)** : enregistrer la clé API Mistral (elle reste dans le Credential Manager Windows, jamais dans `settings.json` ni dans git), choisir le micro et le casque, puis tester.
+2. Choisir un raccourci push-to-talk (combinaison clavier ou bouton du HOTAS/joystick, détecté automatiquement) ou utiliser le bouton **Maintenir pour parler**.
+3. Pour exécuter des commandes (et pas seulement transcrire), cocher **Commandes vocales actives** et enregistrer. Pour les actions du jeu, activer aussi `server.game.telemetry.trigger.actions.enabled = 1` dans les options Star Citizen.
+4. Parler au push-to-talk : « ouvre les portes », « passe en vue combat », « allume les lumières »… Le retour s’affiche au centre de l’écran quelle que soit la vue (délai d’effacement réglable).
+
+Sécurité : seules les actions d’une **allowlist fixe** côté Rust peuvent être déclenchées (les 193 actions du snapshot officiel du plugin `cig-oss/sc-stardeck-plugin`, plus la navigation vers les vues de l’application) ; toute intention hors allowlist ou sous le seuil de confiance est ignorée. Quatre actions destructrices (`v_self_destruct`, `v_eject`, `v_emergency_exit`, `v_jettison_volatile_cargo`) sont incluses sur décision explicite de l’utilisateur — à utiliser en connaissance de cause. La liste complète des commandes avec phrases d’exemple est dans [docs/07 — Référence des commandes vocales](docs/07-reference-commandes-vocales.md).
 
 ## Recompiler localement
 

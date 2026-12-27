@@ -66,7 +66,7 @@ describe("contrats Rust / TypeScript", () => {
     const api = readProjectFile("src/services/api.ts");
     const tsCommands = matches(api, /invoke<[^>]+>\("([^"]+)"/g);
 
-    expect(rustCommands).toHaveLength(13);
+    expect(rustCommands).toHaveLength(28);
     expect([...tsCommands].sort()).toEqual([...rustCommands].sort());
   });
 
@@ -80,6 +80,18 @@ describe("contrats Rust / TypeScript", () => {
 
     expect(tsIds).toEqual(["auto", "status", "actor", "quantum", "pilot", "combat", "settings"]);
     expect(rustIds).toEqual(tsIds);
+  });
+
+  it("garde l'allowlist des vues vocales alignée sur la navigation", () => {
+    const navigation = readProjectFile("src/state/navigation.ts");
+    const navigationBlock = navigation.match(/export const NAVIGATION[^=]*=\s*\[([\s\S]*?)\];/)?.[1] ?? "";
+    const tsIds = matches(navigationBlock, /id:\s*"([^"]+)"/g).filter((id) => id !== "auto");
+    const commands = readProjectFile("src-tauri/src/commands.rs");
+    const viewsBlock = commands.match(/pub const VIEW_IDS[^=]*=\s*&\[([\s\S]*?)\];/)?.[1] ?? "";
+    const rustIds = matches(viewsBlock, /\(\s*"([^"]+)"\s*,\s*"[^"]*"\s*\)/g);
+
+    expect(rustIds).toEqual(tsIds);
+    expect(rustIds).toEqual(["status", "actor", "quantum", "pilot", "combat", "settings"]);
   });
 
   it("garde le même seuil STALE dans le backend et le frontend", () => {
