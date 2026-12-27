@@ -1,0 +1,35 @@
+Star Citizen SDK
+Copyright Cloud Imperium Games
+
+SC Monitoring includes software developed by Cloud Imperium Games through the
+Star Citizen SDK, tag sc-5.0.4, commit
+6142464dc436238ea2b69ba714de5605272742ea.
+
+The Star Citizen Developer Terms and Licence in LICENSE-SDK.txt covers the SDK
+materials and the adaptations made from them. Recipients take their licence
+directly from RSI/Cloud Imperium Games.
+
+Changes made for SC Monitoring:
+- a read-only latest-frame worker using only connect and TelemetryStream;
+- an allowlisted compact snapshot excluding unrelated personal, FPS, network
+  and debug fields, with the explicitly requested player handle and UEC balance
+  included;
+- context stabilization, connection freshness, alert temporization and
+  volatile client-side curves;
+- original SC Monitoring interface and icons, plus a 256x256 derivative of the
+  user-supplied "Made by the Community" header logo;
+- catalog reading logic adapted from the official telemetry-viewer, with the
+  allowlist, DTO labels/kinds/raw ratios, weapons/contract mapping and alerts.
+
+No StarDeck artwork, action icons or fonts are included. The "Made by the
+Community" logo was supplied by the user for this local project; its rights
+remain with their respective owner.
+SC Monitoring is an independent, unofficial, free and non-commercial project;
+it is not endorsed or supported by RSI or Cloud Imperium Games.
+
+Direct third-party stacks include Tauri (Apache-2.0 OR MIT), React (MIT),
+Tailwind CSS (MIT), tonic/tokio (MIT), prost (Apache-2.0) and keyring (MIT OR
+Apache-2.0). Their transitive dependencies and exact versions are recorded in
+src-tauri/Cargo.lock and package-lock.json. This local MVP is not authorized
+for public distribution; any later distribution requires a complete third-
+party license and notice review.

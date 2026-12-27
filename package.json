@@ -1,0 +1,29 @@
+{
+  "name": "sc-monitoring",
+  "private": true,
+  "version": "1.0.0-beta.1",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "test": "vitest run",
+    "build:backend": "cargo build --release --manifest-path src-tauri/Cargo.toml",
+    "build:app": "npm run build && npm run build:backend",
+    "test:backend": "cargo test --manifest-path src-tauri/Cargo.toml",
+    "package:local": "npm run build:app && python release/package_local.py"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "2.10.1",
+    "@tailwindcss/vite": "4.1.18",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "tailwindcss": "4.1.18"
+  },
+  "devDependencies": {
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "typescript": "5.9.3",
+    "vite": "7.3.1",
+    "vitest": "5.1.2"
+  }
+}
