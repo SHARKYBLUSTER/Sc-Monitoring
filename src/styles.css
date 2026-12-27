@@ -870,16 +870,6 @@ code { color: #a9e7fa; font-size: 0.9em; }
 .page-header h1 { margin: 4px 0 6px; font-size: clamp(25px, 3vw, 34px); line-height: 1.1; }
 .page-header p { margin: 0; color: var(--muted); }
 .page-header .eyebrow { margin-bottom: 6px; }
-.context-block {
-  min-width: 190px;
-  padding: 12px 16px;
-  border-left: 2px solid var(--cyan);
-  background: rgb(16 35 52 / 70%);
-  display: flex;
-  flex-direction: column;
-}
-.context-block span, .context-block small { color: var(--muted); font-size: 11px; }
-.context-block strong { margin: 3px 0; color: var(--cyan); font-size: 20px; }
 .dashboard-grid { display: grid; gap: 16px; }
 .two-columns { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .panel {
@@ -890,7 +880,6 @@ code { color: #a9e7fa; font-size: 0.9em; }
   box-shadow: 0 12px 30px rgb(0 0 0 / 14%);
   overflow: hidden;
 }
-.panel-alerts { border-color: #755b2d; }
 .panel-header {
   min-height: 62px;
   padding: 14px 18px;
@@ -974,17 +963,6 @@ code { color: #a9e7fa; font-size: 0.9em; }
 .ratio-heading strong { color: var(--text); font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }
 .ratio-track { height: 7px; border-radius: 999px; background: #1b3242; overflow: hidden; }
 .ratio-track span { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, #2b8ca9, var(--cyan)); transition: width 180ms ease-out; }
-.curve-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
-.curve-grid.three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-.mini-curve { position: relative; min-width: 0; margin: 0; padding: 12px; border: 1px solid var(--line); border-radius: 8px; background: #091724; }
-.mini-curve figcaption { display: flex; justify-content: space-between; gap: 12px; margin-bottom: 8px; color: var(--muted); font-size: 12px; }
-.mini-curve figcaption strong { color: var(--text); font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }
-.mini-curve svg { display: block; width: 100%; height: 76px; }
-.curve-grid line, .curve-grid .curve-grid { stroke: #1d3546; stroke-width: 1; }
-.curve-line { fill: none; stroke: var(--cyan); stroke-width: 2; vector-effect: non-scaling-stroke; }
-.curve-empty, .curve-caption { display: block; color: var(--muted); font-size: 10px; }
-.curve-empty { position: absolute; inset: 46px 0 28px; display: grid; place-items: center; }
-.curve-caption { margin-top: 5px; }
 .alert-list, .weapon-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 9px; }
 .alert-list li { padding: 10px 12px; border: 1px solid currentColor; border-radius: 7px; display: flex; justify-content: space-between; gap: 12px; }
 .alert-list li div { display: flex; flex-direction: column; gap: 3px; }
@@ -1025,6 +1003,10 @@ code { color: #a9e7fa; font-size: 0.9em; }
 .mock-banner { color: #f7dfaa; background: #3a301b; border-bottom: 1px solid #75602e; }
 .error-banner { display: flex; justify-content: center; gap: 16px; border-bottom: 1px solid var(--red); }
 .error-banner button { color: inherit; border: 0; background: transparent; text-decoration: underline; }
+.stale-banner { color: #f7dfaa; background: #3a301b; border-bottom-color: #75602e; }
+.app-header[data-stale="true"] .vital-constants,
+.app-body[data-stale="true"] .workspace,
+.app-footer[data-stale="true"] .alert-strip { filter: grayscale(1); opacity: 0.55; }
 .app-footer {
   min-height: 44px;
   padding: 0 12px 0 0;
@@ -1055,12 +1037,11 @@ code { color: #a9e7fa; font-size: 0.9em; }
   .vital-constants { width: min(635px, calc(100% - 320px)); max-width: none; gap: 10px; padding-inline: 5px; }
   .gauge-grid.six { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .gauge-grid.five { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  .curve-grid.three { grid-template-columns: 1fr; }
   .monitor-grid { grid-template-columns: 1fr; }
 }
 @media (max-width: 900px) {
   .app-footer-sdk { display: none; }
-  .two-columns, .curve-grid { grid-template-columns: 1fr; }
+  .two-columns { grid-template-columns: 1fr; }
   .workspace { padding: 16px; }
   .page-header { align-items: flex-start; flex-direction: column; }
   .app-header:has(.vital-constants-combat) {

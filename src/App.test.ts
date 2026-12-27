@@ -15,9 +15,12 @@ vi.mock("./state/useMonitoring", () => ({
     snapshot: monitoring.snapshot,
     settings: null,
     setSettings: () => undefined,
-    error: null,
-    setError: () => undefined,
+    settingsError: null,
+    setSettingsError: () => undefined,
+    pollingError: null,
+    setPollingError: () => undefined,
     reloadSettings: () => Promise.resolve(),
+    retrySnapshot: () => undefined,
   }),
 }));
 

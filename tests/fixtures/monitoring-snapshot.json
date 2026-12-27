@@ -1,0 +1,28 @@
+{
+  "snapshot_version": 2,
+  "sdk_schema": "sc.game.telemetry.v1",
+  "sdk_tag": "sc-5.0.4",
+  "snapshot_created_unix_ms": 0,
+  "connection": "OFFLINE",
+  "connection_detail": null,
+  "freshness": "UNKNOWN",
+  "frame_sequence": null,
+  "frame_age_ms": null,
+  "last_progress_unix_ms": null,
+  "context": {
+    "kind": "UNKNOWN",
+    "raw_kind": "UNKNOWN",
+    "locomotion": null,
+    "crew_role": null,
+    "operator_mode": null,
+    "seat_name": null,
+    "player_name": "",
+    "vehicle_name": null,
+    "vehicle_type": null,
+    "menu_open": false
+  },
+  "fields": {},
+  "weapons": null,
+  "tracked_contract": null,
+  "alerts": []
+}

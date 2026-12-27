@@ -1,18 +1,26 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, errorMessage } from "../services/api";
 import type { MonitoringSnapshot, Settings } from "../types";
+import { freshnessTimerDelay, withFreshnessAt } from "./freshness";
 
 export function useMonitoring() {
   const [snapshot, setSnapshot] = useState<MonitoringSnapshot | null>(null);
   const [settings, setSettings] = useState<Settings | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [settingsError, setSettingsError] = useState<string | null>(null);
+  const [pollingError, setPollingError] = useState<string | null>(null);
+  const [pollNonce, setPollNonce] = useState(0);
 
   const reloadSettings = useCallback(async () => {
     try {
       setSettings(await api.getSettings());
+      setSettingsError(null);
     } catch (cause) {
-      setError(errorMessage(cause));
+      setSettingsError(errorMessage(cause));
     }
+  }, []);
+
+  const retrySnapshot = useCallback(() => {
+    setPollNonce((current) => current + 1);
   }, []);
 
   useEffect(() => {
@@ -31,38 +39,16 @@ export function useMonitoring() {
       try {
         const next = await api.getSnapshot();
         if (!active) return;
-        setSnapshot(next);
-        setError(null);
+        setSnapshot(withFreshnessAt(next, Date.now()));
+        setPollingError(null);
       } catch (cause) {
         if (!active) return;
-        setError(errorMessage(cause));
-        setSnapshot((previous) => {
-          if (!previous) return previous;
-          return {
-            ...previous,
-            connection: "OFFLINE",
-            connection_detail: "UI_POLL_ERROR",
-            freshness: "STALE",
-            frame_sequence: null,
-            frame_age_ms: null,
-            context: {
-              kind: "UNKNOWN",
-              raw_kind: "UNKNOWN",
-              locomotion: null,
-              crew_role: null,
-              operator_mode: null,
-              seat_name: null,
-              player_name: "",
-              vehicle_name: null,
-              vehicle_type: null,
-              menu_open: false,
-            },
-            fields: {},
-            weapons: null,
-            tracked_contract: null,
-            alerts: [],
-          };
-        });
+        setPollingError(errorMessage(cause));
+        setSnapshot((previous) => previous ? {
+          ...previous,
+          connection_detail: "UI_POLL_ERROR",
+          freshness: "STALE",
+        } : previous);
       } finally {
         running = false;
       }
@@ -74,7 +60,27 @@ export function useMonitoring() {
       active = false;
       window.clearInterval(interval);
     };
-  }, [pollingHz]);
+  }, [pollingHz, pollNonce]);
 
-  return { snapshot, settings, setSettings, error, setError, reloadSettings };
+  useEffect(() => {
+    if (!snapshot) return;
+    const delay = freshnessTimerDelay(snapshot, Date.now());
+    if (delay === null) return;
+    const timer = window.setTimeout(() => {
+      setSnapshot((current) => current ? { ...withFreshnessAt(current, Date.now()) } : current);
+    }, delay);
+    return () => window.clearTimeout(timer);
+  }, [snapshot]);
+
+  return {
+    snapshot,
+    settings,
+    setSettings,
+    settingsError,
+    setSettingsError,
+    pollingError,
+    setPollingError,
+    reloadSettings,
+    retrySnapshot,
+  };
 }

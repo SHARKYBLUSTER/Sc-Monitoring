@@ -39,7 +39,7 @@ function boolReading(text: string, on: boolean): FieldReading {
 }
 
 const snapshot: MonitoringSnapshot = {
-  snapshot_version: 1,
+  snapshot_version: 2,
   sdk_schema: "sc.game.telemetry.v1",
   sdk_tag: "sc-5.0.4",
   snapshot_created_unix_ms: 0,
@@ -48,6 +48,7 @@ const snapshot: MonitoringSnapshot = {
   freshness: "FRESH",
   frame_sequence: 1,
   frame_age_ms: 0,
+  last_progress_unix_ms: 0,
   fields: {
     hull: ratioReading(0.88),
     shields: ratioReading(0.56),
@@ -119,13 +120,12 @@ const snapshot: MonitoringSnapshot = {
 };
 
 function renderCombat(current: MonitoringSnapshot): string {
-  return renderToStaticMarkup(createElement(CombatView, { snapshot: current, series: {} }));
+  return renderToStaticMarkup(createElement(CombatView, { snapshot: current }));
 }
 
 function renderScanning(current: MonitoringSnapshot): string {
   return renderToStaticMarkup(createElement(CombatView, {
     snapshot: current,
-    series: {},
     variant: "scanning",
   }));
 }

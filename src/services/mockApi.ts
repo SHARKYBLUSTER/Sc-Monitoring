@@ -217,7 +217,7 @@ function mockFields(time: number): Record<string, FieldReading> {
 
 function emptySnapshot(): MonitoringSnapshot {
   return {
-    snapshot_version: 1,
+    snapshot_version: 2,
     sdk_schema: "sc.game.telemetry.v1",
     sdk_tag: "sc-5.0.4",
     snapshot_created_unix_ms: Date.now(),
@@ -226,6 +226,7 @@ function emptySnapshot(): MonitoringSnapshot {
     freshness: "UNKNOWN",
     frame_sequence: null,
     frame_age_ms: null,
+    last_progress_unix_ms: null,
     context: {
       kind: "UNKNOWN",
       raw_kind: "UNKNOWN",
@@ -285,9 +286,11 @@ function mockSnapshot(): MonitoringSnapshot {
   return {
     ...emptySnapshot(),
     connection: "CONNECTED",
+    snapshot_created_unix_ms: now,
     freshness: "FRESH",
     frame_sequence: sequence,
     frame_age_ms: 50,
+    last_progress_unix_ms: now - 50,
     context: {
       kind: context,
       raw_kind: context,

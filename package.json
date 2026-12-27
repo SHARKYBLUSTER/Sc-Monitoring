@@ -6,24 +6,35 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
-    "test": "vitest run",
     "build:backend": "cargo build --release --manifest-path src-tauri/Cargo.toml",
     "build:app": "npm run build && npm run build:backend",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
     "test:backend": "cargo test --manifest-path src-tauri/Cargo.toml",
-    "package:local": "npm run build:app && python release/package_local.py"
+    "fmt:backend": "cargo +stable fmt --manifest-path src-tauri/Cargo.toml -- --check",
+    "lint:backend": "cargo +stable clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings",
+    "audit:frontend": "npm audit",
+    "verify:backend": "npm run fmt:backend && npm run lint:backend && npm run test:backend",
+    "verify": "npm run typecheck && npm test && npm run verify:backend && npm run audit:frontend && npm run build",
+    "verify:app": "npm run verify && npm run build:backend && python release/package_local.py",
+    "package:local": "npm run verify:app"
   },
   "dependencies": {
-    "@tauri-apps/api": "2.10.1",
     "@tailwindcss/vite": "4.1.18",
+    "@tauri-apps/api": "2.10.1",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "tailwindcss": "4.1.18"
   },
   "devDependencies": {
+    "@testing-library/react": "^16.3.3",
+    "@types/node": "^26.6.12",
     "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",
+    "esbuild": "^0.28.2",
+    "jsdom": "^31.3.0",
     "typescript": "5.9.3",
-    "vite": "7.3.1",
+    "vite": "^7.3.8",
     "vitest": "5.1.2"
   }
 }

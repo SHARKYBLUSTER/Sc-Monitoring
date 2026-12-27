@@ -132,7 +132,7 @@ pub(crate) fn frame(
             }),
             ..ActorFrame::default()
         }),
-        turret: with_turret.then(|| TurretFrame {
+        turret: with_turret.then_some(TurretFrame {
             light_amplification: false,
         }),
         ..TelemetryStreamResponse::default()

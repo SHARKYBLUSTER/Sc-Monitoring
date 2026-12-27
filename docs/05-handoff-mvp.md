@@ -1,5 +1,7 @@
 # SC Monitoring — Handoff pour démarrer le MVP
 
+> **Archive historique — ne plus utiliser pour reprendre le projet.** Le MVP a depuis évolué. Voir [06 — Guide de développement](06-guide-developpement.md) et [l’index de documentation](README.md).
+
 - Version du document : 1.2
 - Date : 2026-12-20
 - Statut : **MVP local implémenté ; itération tray/plein écran/DPI testée automatiquement, validation Windows/live et performances restantes**

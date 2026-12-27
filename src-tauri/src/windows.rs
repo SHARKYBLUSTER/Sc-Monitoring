@@ -645,9 +645,11 @@ mod tests {
 
     #[test]
     fn fits_and_clamps_a_saved_window_to_the_small_monitor() {
-        let mut settings = Settings::default();
-        settings.window_x = Some(2000);
-        settings.window_y = Some(100);
+        let settings = Settings {
+            window_x: Some(2000),
+            window_y: Some(100),
+            ..Settings::default()
+        };
         let area = WorkArea {
             x: 2560,
             y: 899,
@@ -667,9 +669,11 @@ mod tests {
 
     #[test]
     fn preserves_a_valid_negative_origin_placement() {
-        let mut settings = Settings::default();
-        settings.window_x = Some(700);
-        settings.window_y = Some(-1000);
+        let settings = Settings {
+            window_x: Some(700),
+            window_y: Some(-1000),
+            ..Settings::default()
+        };
         let area = WorkArea {
             x: 635,
             y: -1080,

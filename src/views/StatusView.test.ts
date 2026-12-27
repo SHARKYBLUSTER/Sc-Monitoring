@@ -15,7 +15,6 @@ function renderStatus(snapshot: MonitoringSnapshot, busy = false): string {
   return renderToStaticMarkup(
     createElement(StatusView, {
       snapshot,
-      series: {},
       busy,
       onConnect: () => undefined,
       onDisconnect: () => undefined,

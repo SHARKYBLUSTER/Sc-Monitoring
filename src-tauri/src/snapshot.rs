@@ -15,7 +15,7 @@ use crate::context::Context;
 
 pub const SDK_SCHEMA: &str = "sc.game.telemetry.v1";
 pub const SDK_TAG: &str = "sc-5.0.4";
-pub const SNAPSHOT_VERSION: u32 = 1;
+pub const SNAPSHOT_VERSION: u32 = 2;
 
 const ALLOWED_FIELDS: &[&str] = &[
     "alt",
@@ -279,6 +279,7 @@ pub struct MonitoringSnapshot {
     pub freshness: Freshness,
     pub frame_sequence: Option<u64>,
     pub frame_age_ms: Option<u64>,
+    pub last_progress_unix_ms: Option<u64>,
     pub context: ContextSnapshot,
     pub fields: HashMap<&'static str, FieldReading>,
     pub weapons: Option<WeaponsSnapshot>,
@@ -528,7 +529,7 @@ pub fn contract_snapshot(tracked: Option<&TrackedContract>) -> Option<ContractSn
             details
                 .current_objective
                 .as_ref()
-                .map(|objective| objective.text.clone())
+                .and_then(|objective| non_empty(objective.text.clone()))
         }),
         objectives_completed: details.map(|details| details.objectives_completed),
         objectives_total: details.map(|details| details.objectives_total),
@@ -594,6 +595,7 @@ pub fn empty_snapshot(
         freshness: Freshness::Unknown,
         frame_sequence: None,
         frame_age_ms: None,
+        last_progress_unix_ms: None,
         context: ContextSnapshot::default(),
         fields: HashMap::new(),
         weapons: None,
@@ -606,10 +608,12 @@ pub fn empty_snapshot(
 mod tests {
     use super::*;
     use sc_telemetry_proto::v1::{
-        ActorFrame, ActorState, ActorVitals, GameFrame, GameState, Gauge, VehicleDoorState,
-        VehicleFlight, VehicleFlightInstruments, VehicleFlightState, VehicleFrame,
-        VehiclePowerState, VehicleState, VehicleThrusterBoost, WeaponState, WeaponsFrame,
+        ActorFrame, ActorState, ActorVitals, ContractDetails, ContractObjective, GameFrame,
+        GameState, Gauge, VehicleDoorState, VehicleFlight, VehicleFlightInstruments,
+        VehicleFlightState, VehicleFrame, VehiclePowerState, VehicleState, VehicleThrusterBoost,
+        WeaponState, WeaponsFrame,
     };
+    use std::sync::Arc;
 
     #[test]
     fn readings_exclude_identity_and_debug_fields_but_include_requested_uec() {
@@ -908,6 +912,46 @@ mod tests {
         ] {
             assert!(!missing.contains_key(id));
         }
+    }
+
+    #[test]
+    fn contract_snapshot_maps_empty_title_and_objective_to_none() {
+        let tracked = TrackedContract {
+            revision: 3,
+            details: Some(Arc::new(ContractDetails {
+                title: String::new(),
+                current_objective: Some(ContractObjective {
+                    text: String::new(),
+                }),
+                ..ContractDetails::default()
+            })),
+            details_revision: 3,
+        };
+        let snapshot = contract_snapshot(Some(&tracked)).expect("contract snapshot");
+        assert_eq!(snapshot.title, None);
+        assert_eq!(snapshot.objective, None);
+        assert!(!snapshot.pending);
+    }
+
+    #[test]
+    fn allowed_fields_exist_in_the_sdk_catalog() {
+        for id in ALLOWED_FIELDS {
+            assert!(
+                FIELDS.iter().any(|definition| definition.id == *id),
+                "Champ allowlisté absent du catalogue SDK : {id}"
+            );
+        }
+    }
+
+    #[test]
+    fn empty_snapshot_matches_the_shared_frontend_fixture() {
+        let actual = serde_json::to_value(empty_snapshot(ConnectionStatus::Offline, None, 0))
+            .expect("snapshot JSON");
+        let expected: serde_json::Value = serde_json::from_str(include_str!(
+            "../../tests/fixtures/monitoring-snapshot.json"
+        ))
+        .expect("fixture JSON");
+        assert_eq!(actual, expected);
     }
 
     #[test]

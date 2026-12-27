@@ -21,7 +21,7 @@ function reading(text: string, value: number | null = null): FieldReading {
 }
 
 const snapshot: MonitoringSnapshot = {
-  snapshot_version: 1,
+  snapshot_version: 2,
   sdk_schema: "sc.game.telemetry.v1",
   sdk_tag: "sc-5.0.4",
   snapshot_created_unix_ms: 0,
@@ -30,6 +30,7 @@ const snapshot: MonitoringSnapshot = {
   freshness: "FRESH",
   frame_sequence: 1,
   frame_age_ms: 0,
+  last_progress_unix_ms: 0,
   fields: {
     heart_rate: reading("72 bpm", 72),
     body_temp: reading("37 °C", 37),
@@ -79,10 +80,7 @@ const snapshot: MonitoringSnapshot = {
 
 function renderActor(current: MonitoringSnapshot): string {
   return renderToStaticMarkup(
-    createElement(ActorView, {
-      snapshot: current,
-      series: { health: [{ t: 1, value: 0.1 }] },
-    }),
+    createElement(ActorView, { snapshot: current }),
   );
 }
 

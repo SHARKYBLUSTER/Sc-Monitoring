@@ -1,5 +1,7 @@
 # SC Monitoring — Spécifications techniques du MVP
 
+> **Archive historique.** Cette baseline ne décrit plus tout le code actuel. Pour les contrats courants, voir [06 — Guide de développement](06-guide-developpement.md) et [l’index de documentation](README.md).
+
 - Version du document : 2.0
 - Date : 2026-12-20
 - Statut : **baseline technique figée pour le MVP ; implémentation locale autorisée dans une nouvelle session**

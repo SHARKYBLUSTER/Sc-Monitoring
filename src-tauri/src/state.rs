@@ -88,8 +88,7 @@ impl CurrentState {
         }
 
         let regressed = matches!((self.last_sequence, sequence), (Some(previous), Some(next)) if next < previous);
-        let lost_sequence = self.last_sequence.is_some() && sequence.is_none();
-        if regressed || lost_sequence {
+        if regressed {
             self.clear_session(now);
         }
 
@@ -127,10 +126,15 @@ impl CurrentState {
         let frame_age_ms = self
             .last_received_at
             .map(|last| now.saturating_duration_since(last).as_millis() as u64);
+        let last_progress_unix_ms = self.last_progress_at.map(|last| {
+            let age_ms = now.saturating_duration_since(last).as_millis() as u64;
+            unix_ms.saturating_sub(age_ms)
+        });
         let mut snapshot = empty_snapshot(self.connection, self.connection_detail, unix_ms);
         snapshot.freshness = freshness;
         snapshot.frame_sequence = self.last_sequence;
         snapshot.frame_age_ms = frame_age_ms;
+        snapshot.last_progress_unix_ms = last_progress_unix_ms;
 
         if let Some(frame) = self.frame.as_ref() {
             snapshot.context = context_snapshot(frame, self.stabilizer.stable());
@@ -199,7 +203,8 @@ impl CurrentState {
 mod tests {
     use super::*;
     use sc_telemetry_proto::v1::{
-        ActorCrewRole, ActorLocomotionState, ActorVitals, FrameHeader, GameState, Gauge,
+        ActorContract, ActorCrewRole, ActorLocomotionState, ActorVitals, ContractDetails,
+        FrameHeader, GameState, Gauge,
     };
 
     fn frame(sequence: u64) -> TelemetryStreamResponse {
@@ -228,16 +233,16 @@ mod tests {
         let now = Instant::now();
         let mut state = connected(now);
         state.push_frame(frame(10), now);
-        assert_eq!(
-            state.snapshot(&Settings::default(), now, 0).freshness,
-            Freshness::Fresh
-        );
+        let initial = state.snapshot(&Settings::default(), now, 10_000);
+        assert_eq!(initial.freshness, Freshness::Fresh);
+        assert_eq!(initial.last_progress_unix_ms, Some(10_000));
 
         let later = now + Duration::from_secs(6);
         assert_eq!(state.push_frame(frame(10), later), FrameAccept::Repeated);
-        let snapshot = state.snapshot(&Settings::default(), later, 0);
+        let snapshot = state.snapshot(&Settings::default(), later, 16_000);
         assert_eq!(snapshot.freshness, Freshness::Stale);
         assert_eq!(snapshot.frame_age_ms, Some(0));
+        assert_eq!(snapshot.last_progress_unix_ms, Some(10_000));
     }
 
     #[test]
@@ -295,15 +300,90 @@ mod tests {
     }
 
     #[test]
+    fn missing_header_preserves_session_until_sequence_recovers() {
+        fn with_contract(
+            mut frame: TelemetryStreamResponse,
+            with_details: bool,
+        ) -> TelemetryStreamResponse {
+            frame
+                .actor
+                .as_mut()
+                .expect("actor")
+                .state
+                .as_mut()
+                .expect("actor state")
+                .tracked_contract = Some(ActorContract {
+                revision: 7,
+                details: with_details.then(|| ContractDetails {
+                    title: "Cargo Haul".to_string(),
+                    ..ContractDetails::default()
+                }),
+            });
+            frame
+        }
+
+        let now = Instant::now();
+        let mut state = connected(now);
+        state.push_frame(with_contract(frame(10), true), now);
+        let established_at = now + Duration::from_millis(300);
+        state.push_frame(with_contract(frame(11), false), established_at);
+        let established = state.snapshot(&Settings::default(), established_at, 10_300);
+        assert_eq!(established.context.kind, Context::OnFoot);
+        assert_eq!(
+            established
+                .tracked_contract
+                .as_ref()
+                .and_then(|contract| contract.title.as_deref()),
+            Some("Cargo Haul")
+        );
+
+        let mut without_header = with_contract(frame(11), false);
+        without_header.header = None;
+        let missing_at = now + Duration::from_millis(400);
+        assert_eq!(
+            state.push_frame(without_header, missing_at),
+            FrameAccept::Accepted
+        );
+        let missing = state.snapshot(&Settings::default(), missing_at, 10_400);
+        assert_eq!(missing.freshness, Freshness::Unknown);
+        assert_eq!(missing.frame_sequence, None);
+        assert_eq!(missing.last_progress_unix_ms, None);
+        assert_eq!(missing.frame_age_ms, Some(0));
+        assert_eq!(missing.context.kind, Context::OnFoot);
+        assert_eq!(missing.context.raw_kind, Context::OnFoot);
+        assert_eq!(
+            missing
+                .tracked_contract
+                .as_ref()
+                .and_then(|contract| contract.title.as_deref()),
+            Some("Cargo Haul")
+        );
+
+        let recovered_at = now + Duration::from_millis(500);
+        state.push_frame(with_contract(frame(12), false), recovered_at);
+        let recovered = state.snapshot(&Settings::default(), recovered_at, 10_500);
+        assert_eq!(recovered.freshness, Freshness::Fresh);
+        assert_eq!(recovered.frame_sequence, Some(12));
+        assert_eq!(recovered.last_progress_unix_ms, Some(10_500));
+        assert_eq!(recovered.context.kind, Context::OnFoot);
+        assert_eq!(
+            recovered
+                .tracked_contract
+                .as_ref()
+                .and_then(|contract| contract.title.as_deref()),
+            Some("Cargo Haul")
+        );
+    }
+
+    #[test]
     fn missing_sequence_is_never_reported_fresh() {
         let now = Instant::now();
         let mut state = connected(now);
         let mut without_sequence = frame(1);
         without_sequence.header = None;
         state.push_frame(without_sequence, now);
-        assert_eq!(
-            state.snapshot(&Settings::default(), now, 0).freshness,
-            Freshness::Unknown
-        );
+        let snapshot = state.snapshot(&Settings::default(), now, 0);
+        assert_eq!(snapshot.freshness, Freshness::Unknown);
+        assert_eq!(snapshot.last_progress_unix_ms, None);
     }
 }

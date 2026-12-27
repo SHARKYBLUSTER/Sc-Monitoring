@@ -36,7 +36,7 @@ function boolReading(text: string, on: boolean): FieldReading {
 }
 
 const snapshot: MonitoringSnapshot = {
-  snapshot_version: 1,
+  snapshot_version: 2,
   sdk_schema: "sc.game.telemetry.v1",
   sdk_tag: "sc-5.0.4",
   snapshot_created_unix_ms: 0,
@@ -45,6 +45,7 @@ const snapshot: MonitoringSnapshot = {
   freshness: "FRESH",
   frame_sequence: 1,
   frame_age_ms: 0,
+  last_progress_unix_ms: 0,
   fields: {
     h2_fuel: ratioReading(0.71),
     qt_fuel: ratioReading(0.64),
@@ -87,7 +88,7 @@ const snapshot: MonitoringSnapshot = {
 };
 
 function renderQuantum(current: MonitoringSnapshot): string {
-  return renderToStaticMarkup(createElement(QuantumView, { snapshot: current, series: {} }));
+  return renderToStaticMarkup(createElement(QuantumView, { snapshot: current }));
 }
 
 describe("vue Navigation quantique", () => {

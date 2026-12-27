@@ -21,6 +21,7 @@ use crate::{
 
 pub const TELEMETRY_ADDR: &str = "127.0.0.1:2942";
 const TEST_TIMEOUT: Duration = Duration::from_secs(10);
+const STABLE_STREAM_AFTER: Duration = Duration::from_secs(30);
 
 enum WorkerCommand {
     Connect,
@@ -193,7 +194,7 @@ async fn supervisor(
                     ConnectionStatus::Connecting,
                     Some("CREDENTIAL_TEST"),
                 );
-                let result = probe_stored(&addr, &stored).await;
+                let result = probe_stored_with_timeout(&addr, &stored, TEST_TIMEOUT).await;
                 let succeeded = result.is_ok();
                 let failure = result.as_ref().err().cloned();
                 let _ = respond_to.send(result);
@@ -224,6 +225,11 @@ async fn supervisor(
                                 ConnectionStatus::Error,
                                 Some("CONNECT_ERROR"),
                             ),
+                            Some("CREDENTIAL_TEST_TIMEOUT") => set_connection(
+                                &state,
+                                ConnectionStatus::Error,
+                                Some("CREDENTIAL_TEST_TIMEOUT"),
+                            ),
                             _ => set_connection(
                                 &state,
                                 ConnectionStatus::Error,
@@ -245,6 +251,17 @@ async fn probe_stored(addr: &str, stored: &Zeroizing<String>) -> Result<(), Stri
     probe_stream(addr, &passphrase).await
 }
 
+async fn probe_stored_with_timeout(
+    addr: &str,
+    stored: &Zeroizing<String>,
+    limit: Duration,
+) -> Result<(), String> {
+    match tokio::time::timeout(limit, probe_stored(addr, stored)).await {
+        Ok(result) => result,
+        Err(_) => Err("CREDENTIAL_TEST_TIMEOUT".to_string()),
+    }
+}
+
 fn set_connection(
     state: &Arc<Mutex<CurrentState>>,
     status: ConnectionStatus,
@@ -263,6 +280,21 @@ fn set_connection(
 enum EndReason {
     Retry,
     AuthRequired,
+}
+
+fn next_backoff_attempt(attempt: u32, progress_elapsed: Option<Duration>) -> u32 {
+    if progress_elapsed.is_some_and(|elapsed| elapsed >= STABLE_STREAM_AFTER) {
+        0
+    } else {
+        attempt
+    }
+}
+
+fn stream_outcome(
+    reason: EndReason,
+    progress_started_at: Option<Instant>,
+) -> (EndReason, Option<Duration>) {
+    (reason, progress_started_at.map(|started| started.elapsed()))
 }
 
 async fn connection_loop(
@@ -296,10 +328,8 @@ async fn connection_loop(
     let mut attempt = 0u32;
     loop {
         set_connection(&state, ConnectionStatus::Connecting, None);
-        let (reason, received_frame) = run_single(&state, addr, &passphrase).await;
-        if received_frame {
-            attempt = 0;
-        }
+        let (reason, progress_elapsed) = run_single(&state, addr, &passphrase).await;
+        attempt = next_backoff_attempt(attempt, progress_elapsed);
         if reason == EndReason::AuthRequired || !settings.get().reconnect {
             break;
         }
@@ -313,15 +343,15 @@ async fn run_single(
     state: &Arc<Mutex<CurrentState>>,
     addr: &str,
     passphrase: &Passphrase,
-) -> (EndReason, bool) {
+) -> (EndReason, Option<Duration>) {
     let link = match connect(addr, Some(passphrase)).await {
         Ok(link) => link,
         Err(_) => {
-            set_connection(state, ConnectionStatus::Error, Some("CONNECT_ERROR"));
-            return (EndReason::Retry, false);
+            set_connection(state, ConnectionStatus::Offline, Some("CONNECT_ERROR"));
+            return (EndReason::Retry, None);
         }
     };
-    set_connection(state, ConnectionStatus::Connected, Some("STREAM_PENDING"));
+    set_connection(state, ConnectionStatus::Connecting, Some("STREAM_PENDING"));
     let mut client = service_client(&link);
     let mut stream = match client.telemetry_stream(TelemetryStreamRequest {}).await {
         Ok(response) => response.into_inner(),
@@ -331,30 +361,32 @@ async fn run_single(
                 ConnectionStatus::AuthRequired,
                 Some("UNAUTHENTICATED"),
             );
-            return (EndReason::AuthRequired, false);
+            return (EndReason::AuthRequired, None);
         }
         Err(_) => {
             set_connection(state, ConnectionStatus::Error, Some("STREAM_OPEN_ERROR"));
-            return (EndReason::Retry, false);
+            return (EndReason::Retry, None);
         }
     };
 
-    let mut received_frame = false;
+    let mut progress_started_at = None;
     loop {
         match stream.message().await {
             Ok(Some(frame)) => {
+                if progress_started_at.is_none() {
+                    set_connection(state, ConnectionStatus::Connected, None);
+                }
                 let accepted = state
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
                     .push_frame(frame, Instant::now());
-                if !received_frame && accepted == FrameAccept::Accepted {
-                    set_connection(state, ConnectionStatus::Connected, None);
+                if accepted == FrameAccept::Accepted && progress_started_at.is_none() {
+                    progress_started_at = Some(Instant::now());
                 }
-                received_frame = true;
             }
             Ok(None) => {
-                set_connection(state, ConnectionStatus::Error, Some("STREAM_CLOSED"));
-                return (EndReason::Retry, received_frame);
+                set_connection(state, ConnectionStatus::Offline, Some("STREAM_CLOSED"));
+                return stream_outcome(EndReason::Retry, progress_started_at);
             }
             Err(status) if status.code() == tonic::Code::Unauthenticated => {
                 set_connection(
@@ -362,11 +394,11 @@ async fn run_single(
                     ConnectionStatus::AuthRequired,
                     Some("UNAUTHENTICATED"),
                 );
-                return (EndReason::AuthRequired, received_frame);
+                return stream_outcome(EndReason::AuthRequired, progress_started_at);
             }
             Err(_) => {
                 set_connection(state, ConnectionStatus::Error, Some("STREAM_ERROR"));
-                return (EndReason::Retry, received_frame);
+                return stream_outcome(EndReason::Retry, progress_started_at);
             }
         }
     }
@@ -388,14 +420,13 @@ async fn probe_stream(addr: &str, passphrase: &Passphrase) -> Result<(), String>
             }
         })?
         .into_inner();
-    match tokio::time::timeout(TEST_TIMEOUT, stream.message()).await {
-        Ok(Ok(Some(_))) => Ok(()),
-        Ok(Ok(None)) => Err("STREAM_CLOSED".to_string()),
-        Ok(Err(status)) if status.code() == tonic::Code::Unauthenticated => {
+    match stream.message().await {
+        Ok(Some(_)) => Ok(()),
+        Ok(None) => Err("STREAM_CLOSED".to_string()),
+        Err(status) if status.code() == tonic::Code::Unauthenticated => {
             Err("UNAUTHENTICATED".to_string())
         }
-        Ok(Err(_)) => Err("STREAM_ERROR".to_string()),
-        Err(_) => Err("STREAM_TIMEOUT".to_string()),
+        Err(_) => Err("STREAM_ERROR".to_string()),
     }
 }
 
@@ -423,17 +454,31 @@ mod tests {
         assert!(counters.trigger_calls.is_empty());
     }
 
-    fn test_settings() -> SettingsStore {
+    fn test_settings(reconnect: bool) -> SettingsStore {
         let nonce = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .expect("clock")
             .as_nanos();
-        SettingsStore::load(
+        let store = SettingsStore::load(
             std::env::temp_dir()
                 .join(format!("sc-monitoring-telemetry-{nonce}"))
                 .join("settings.json"),
         )
-        .expect("temporary settings")
+        .expect("temporary settings");
+        let mut settings = store.get();
+        settings.reconnect = reconnect;
+        store.update(settings).expect("reconnect setting");
+        store
+    }
+
+    #[test]
+    fn backoff_resets_only_after_thirty_seconds_of_progress() {
+        assert_eq!(next_backoff_attempt(4, None), 4);
+        assert_eq!(
+            next_backoff_attempt(4, Some(STABLE_STREAM_AFTER - Duration::from_millis(1))),
+            4
+        );
+        assert_eq!(next_backoff_attempt(4, Some(STABLE_STREAM_AFTER)), 0);
     }
 
     #[tokio::test]
@@ -466,9 +511,185 @@ mod tests {
         }
         let observed = observed.expect("a mock frame");
         assert!(observed.frame_sequence.is_some());
+        assert_eq!(observed.connection, ConnectionStatus::Connected);
         assert_eq!(observed.connection_detail, None);
         task.abort();
         let _ = task.await;
+        assert_eq!(mock.counters().stream_opens, 1);
+        assert_no_action_calls(&mock);
+        mock.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn end_stream_marks_the_connection_offline() {
+        let mock = MockServer::builder()
+            .frames(numbered_frames(1))
+            .interval(Duration::from_millis(10))
+            .passphrase("mock")
+            .end_stream()
+            .start()
+            .await;
+        let state = Arc::new(Mutex::new(CurrentState::default()));
+        let passphrase = Passphrase::parse("mock").expect("valid").expect("present");
+        let (reason, progress_elapsed) = tokio::time::timeout(
+            Duration::from_secs(5),
+            run_single(&state, &mock.addr().to_string(), &passphrase),
+        )
+        .await
+        .expect("stream timeout");
+
+        assert_eq!(reason, EndReason::Retry);
+        assert!(progress_elapsed.is_some());
+        let snapshot = state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .snapshot(&Settings::default(), Instant::now(), 0);
+        assert_eq!(snapshot.connection, ConnectionStatus::Offline);
+        assert_eq!(snapshot.connection_detail, Some("STREAM_CLOSED"));
+        assert_no_action_calls(&mock);
+        mock.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn aborted_stream_preserves_an_error_status() {
+        let mock = MockServer::builder()
+            .frames(numbered_frames(1))
+            .interval(Duration::from_millis(10))
+            .passphrase("mock")
+            .abort()
+            .start()
+            .await;
+        let state = Arc::new(Mutex::new(CurrentState::default()));
+        let passphrase = Passphrase::parse("mock").expect("valid").expect("present");
+        let (reason, progress_elapsed) = tokio::time::timeout(
+            Duration::from_secs(5),
+            run_single(&state, &mock.addr().to_string(), &passphrase),
+        )
+        .await
+        .expect("stream timeout");
+
+        assert_eq!(reason, EndReason::Retry);
+        assert!(progress_elapsed.is_some());
+        let snapshot = state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .snapshot(&Settings::default(), Instant::now(), 0);
+        assert_eq!(snapshot.connection, ConnectionStatus::Error);
+        assert_eq!(snapshot.connection_detail, Some("STREAM_ERROR"));
+        assert_no_action_calls(&mock);
+        mock.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn unavailable_service_is_offline() {
+        let mock = MockServer::builder()
+            .frames(numbered_frames(1))
+            .passphrase("mock")
+            .hang()
+            .start()
+            .await;
+        let addr = mock.addr().to_string();
+        mock.shutdown().await;
+        let state = Arc::new(Mutex::new(CurrentState::default()));
+        let passphrase = Passphrase::parse("mock").expect("valid").expect("present");
+        let (reason, progress_elapsed) = tokio::time::timeout(
+            Duration::from_secs(5),
+            run_single(&state, &addr, &passphrase),
+        )
+        .await
+        .expect("connection timeout");
+
+        assert_eq!(reason, EndReason::Retry);
+        assert!(progress_elapsed.is_none());
+        let snapshot = state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .snapshot(&Settings::default(), Instant::now(), 0);
+        assert_eq!(snapshot.connection, ConnectionStatus::Offline);
+        assert_eq!(snapshot.connection_detail, Some("CONNECT_ERROR"));
+    }
+
+    #[tokio::test]
+    async fn reconnect_false_stops_after_one_stream() {
+        let mock = MockServer::builder()
+            .frames(numbered_frames(1))
+            .interval(Duration::from_millis(10))
+            .passphrase("mock")
+            .end_stream()
+            .start()
+            .await;
+        let state = Arc::new(Mutex::new(CurrentState::default()));
+        let addr = mock.addr().to_string();
+        tokio::time::timeout(
+            Duration::from_secs(5),
+            connection_loop(
+                state,
+                test_settings(false),
+                &addr,
+                Zeroizing::new("mock".to_string()),
+            ),
+        )
+        .await
+        .expect("connection loop timeout");
+
+        assert_eq!(mock.counters().stream_opens, 1);
+        assert_no_action_calls(&mock);
+        mock.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn short_flapping_streams_increase_reconnect_backoff() {
+        let mock = MockServer::builder()
+            .frames(numbered_frames(1))
+            .interval(Duration::from_millis(10))
+            .passphrase("mock")
+            .end_stream()
+            .start()
+            .await;
+        let state = Arc::new(Mutex::new(CurrentState::default()));
+        let addr = mock.addr().to_string();
+        let task = tokio::spawn(async move {
+            connection_loop(
+                state,
+                test_settings(true),
+                &addr,
+                Zeroizing::new("mock".to_string()),
+            )
+            .await;
+        });
+
+        mock.wait_for_stream_opens(1, Duration::from_secs(5)).await;
+        mock.wait_for_stream_opens(2, Duration::from_secs(5)).await;
+        let second_open = Instant::now();
+        mock.wait_for_stream_opens(3, Duration::from_secs(5)).await;
+        let second_delay = second_open.elapsed();
+        task.abort();
+        let _ = task.await;
+
+        assert!(
+            second_delay >= Duration::from_millis(1_400),
+            "le backoff est resté au premier niveau : {second_delay:?}"
+        );
+        assert_no_action_calls(&mock);
+        mock.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn credential_probe_timeout_covers_the_stream_wait() {
+        let mock = MockServer::builder()
+            .passphrase("mock")
+            .hang()
+            .start()
+            .await;
+        let stored = Zeroizing::new("mock".to_string());
+        let result = probe_stored_with_timeout(
+            &mock.addr().to_string(),
+            &stored,
+            Duration::from_millis(250),
+        )
+        .await;
+
+        assert_eq!(result, Err("CREDENTIAL_TEST_TIMEOUT".to_string()));
         assert_eq!(mock.counters().stream_opens, 1);
         assert_no_action_calls(&mock);
         mock.shutdown().await;
@@ -488,7 +709,7 @@ mod tests {
         let task = tokio::spawn(supervisor(
             receiver,
             Arc::clone(&state),
-            test_settings(),
+            test_settings(false),
             CredentialStore,
             mock.addr().to_string(),
             false,

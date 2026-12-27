@@ -1,5 +1,7 @@
 # SC Monitoring — Étude de faisabilité
 
+> **Archive historique.** Pour l’état courant, voir [06 — Guide de développement](06-guide-developpement.md) et [l’index de documentation](README.md).
+
 - Version du document : 2.0
 - Date : 2026-12-20
 - Statut : **étude close pour handoff MVP — socle démontré, réserves transférées au backlog**

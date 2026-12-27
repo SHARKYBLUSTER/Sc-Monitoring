@@ -212,9 +212,11 @@ mod tests {
 
     #[test]
     fn rejects_conflicting_startup_modes() {
-        let mut settings = Settings::default();
-        settings.start_minimized = true;
-        settings.start_fullscreen = true;
+        let settings = Settings {
+            start_minimized: true,
+            start_fullscreen: true,
+            ..Settings::default()
+        };
         assert_eq!(settings.validate(), Err("STARTUP_MODE_INVALID"));
     }
 

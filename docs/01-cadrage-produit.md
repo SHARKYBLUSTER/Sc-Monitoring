@@ -1,5 +1,7 @@
 # SC Monitoring — Cadrage produit
 
+> **Archive historique.** Pour l’état courant, voir [06 — Guide de développement](06-guide-developpement.md) et [l’index de documentation](README.md).
+
 - Version du document : 2.0
 - Date : 2026-12-20
 - Statut : **baseline produit figée pour démarrer le MVP ; comportement de contexte actuel conservé**

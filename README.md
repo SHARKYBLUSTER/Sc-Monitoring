@@ -11,6 +11,12 @@ Le projet suit [SemVer](https://semver.org/) : `MAJEURE.MINEURE.CORRECTIF`, avec
 
 L’interface lit la version depuis `package.json` via `src/services/version.ts` et l’affiche dans **Connexion > Liaison telemetry > Version SC Monitoring**. Les métadonnées `package-lock.json`, `src-tauri/Cargo.toml`, `src-tauri/Cargo.lock` et `src-tauri/tauri.conf.json` sont alignées sur la même version. Pour créer une nouvelle version locale, utiliser `npm version <version> --no-git-tag-version`, puis aligner les métadonnées Rust/Tauri et cette documentation avant de reconstruire le package.
 
+## Documentation du projet
+
+- **Référence courante pour développer :** [docs/06 — Guide de développement](docs/06-guide-developpement.md).
+- **Contraintes pour les agents :** [AGENTS.md](AGENTS.md).
+- **Index et statut des documents :** [docs/README.md](docs/README.md). Les documents `docs/01` à `docs/05` sont des archives historiques et ne doivent pas servir de contrat courant.
+
 ## Périmètre du MVP
 
 - Tauri 2, Rust, React et TypeScript ; interface locale sans service distant.
@@ -19,8 +25,7 @@ L’interface lit la version depuis `package.json` via `src/services/version.ts`
 - Aucun appel à `TriggerGameAction`, `ListTriggerableActions` ou `stream::spawn`.
 - Dernière frame en mémoire, snapshot compact interrogé à 2, 5 ou 10 Hz.
 - Contextes et stabilisateur de 250 ms repris du prototype M0, avec le contexte `QUANTUM` ajouté pour Quantum/QT.
-- Fraîcheur `FRESH` tant qu’une nouvelle séquence arrive en moins de 5 s, `STALE` après 5 s sans progression.
-- Mini-courbes volatiles, limitées à 30 s et 180 points, sans sauvegarde.
+- Fraîcheur `FRESH` tant qu’une nouvelle séquence arrive en moins de 5 s, `STALE` après 5 s sans progression. `last_progress_unix_ms` distingue la progression de la simple réception d’une frame répétée ; un minuteur frontend applique l’échéance indépendamment du polling. Les vues de monitoring et leurs jauges sont grisées avec un bandeau explicite en `STALE` ou `UNKNOWN`, tandis que Connexion et Réglages restent lisibles.
 - Jauges, alertes, vues A pied, Navigation quantique, Scanning et Combat.
 - Trois headers sont sélectionnés par `headerModeFor` : **Connexion** et **Réglages** affichent uniquement le logo/menu, sans badge de connexion ; toute autre vue avec `locomotion = seated` utilise le header Combat ; les autres valeurs, dont `on_foot`, conservent le header à quatre jauges par repli. Le header on foot affiche Santé, Oxygène, Faim et Soif : vert de 91 à 100 %, bleu de 50 à 90 %, orange de 30 à 49 % et rouge sous 30 %. Dans le header seated, Coque et Boucliers globaux conservent leurs propres seuils de couleur et les neuf états de `VehiclePowerState` remplacent Faim et Soif : `ON` en bleu, `OFF` en gris et donnée absente en `N/D` gris. Quatre indicateurs `VehicleFlightState` sont placés à gauche de cette grille : `LND`/`AIR` pour `is_landed`, puis les états de déploiement de `gear`, `vtol` et `transformation`. `AIR` et `DEPLOYED` sont verts, `LND`, `DEPLOYING` et `RETRACTING` sont ambre, `RETRACTED` est gris, une donnée absente reste `N/D` et les états inconnus sont gris pointillés. Ces indicateurs sont strictement en lecture seule.
 - Bandeau d’alertes en pied de page : compteur total et toutes les alertes côte à côte sur la largeur disponible, critiques en premier.
@@ -78,7 +83,7 @@ Depuis la racine du projet :
 
 Le logo **Made by the Community** ouvre un menu positionné au-dessus du workspace, sans modifier sa taille ni sa position. La section **VUES** regroupe le suivi automatique et les vues de monitoring ; la section **APPLICATION** place **Connexion** et **Réglages**, puis **Basculer le plein écran** et **Quitter l’application**. Choisir une destination ou une action ferme le menu ; un clic extérieur ou la touche Échap le ferme également. Les flèches, Début, Fin et Tab assurent la navigation clavier, actions comprises. **Quitter** persiste les préférences, arrête le worker telemetry et termine le processus avec le code 0, même si la réduction dans la zone de notification est activée. Aucun indicateur de connexion n’est affiché dans le header. Dans **Vues > Connexion**, le statut est bleu lorsque la connexion est établie avec des données `FRESH`, ambre si les données sont `STALE` ou si leur fraîcheur est `UNKNOWN`, rouge en erreur et gris hors ligne ; le détail de fraîcheur reste visible dans la carte **Liaison telemetry**.
 
-Le texte « Lecture seule · vues dans… » est remplacé dans le pied de page par un bandeau d’alertes horizontal. Le compteur reste visible et toutes les alertes sont affichées côte à côte dans des colonnes de largeur égale, les critiques en premier ; aucune n’est masquée ou limitée à deux. La version du SDK reste à droite et est masquée sous 900 px pour laisser toute la largeur au bandeau. Hors vues **A pied**, **Navigation quantique**, **Scanning**, **Combat** et **Connexion**, les panneaux **Alertes** détaillés restent inchangés.
+Le texte « Lecture seule · vues dans… » est remplacé dans le pied de page par un bandeau d’alertes horizontal. Le compteur reste visible et toutes les alertes sont affichées côte à côte dans des colonnes de largeur égale, les critiques en premier ; aucune n’est masquée ou limitée à deux. La version du SDK reste à droite et est masquée sous 900 px pour laisser toute la largeur au bandeau.
 
 Le texte « SC Monitoring » reste supprimé de l’en-tête, qui ne contient ni zone d’alertes ni badge de connexion. Le logo communautaire de **70 × 70 px** est centré verticalement dans le header de **115 px** et horizontalement dans sa colonne de **70 px**. Sous 760 px, le logo conserve ce centrage dans sa rangée. Le player handle est retiré du header et affiché dans la carte UEC de la vue A pied, au-dessus du solde. Hors seated et hors Connexion/Réglages, le bloc central de 700 px affiche Santé, Oxygène, Faim et Soif ; leur couleur suit le pourcentage arrondi affiché : vert à partir de 91 %, bleu de 50 à 90 %, orange de 30 à 49 % et rouge sous 30 %. En seated, dans toutes les vues de monitoring, les trois blocs occupent la largeur disponible entre **110 et 1002 px** à 1024 × 600, avec une répartition `space-between` et deux espaces de **87,61 px** : deux jauges à gauche, quatre indicateurs `VehicleFlightState` au centre et neuf indicateurs `VehiclePowerState` à droite. Les cellules de vol mesurent environ **78 px** et celles de puissance **108 px**, soit **25 % de moins** que les 144 px précédents, avec des espacements de **8/6 px** pour le vol et **12 px horizontalement et 6 px verticalement** pour la puissance. `ON` est bleu, `OFF` gris et une valeur absente reste `N/D` gris. Pour le vol, `AIR` et `DEPLOYED` sont verts, `LND`, `DEPLOYING` et `RETRACTING` ambre, `RETRACTED` gris, et les états inconnus gris pointillés. Les jauges de 75 px et la hauteur minimale de 115 px sont conservées. Aucun badge de connexion n’est affiché dans le header ; le bouton de plein écran est uniquement dans le menu SC et le tray. Dans Connexion et Réglages, le bloc central est supprimé et le header ne contient que la marque. Hors seated, les blocs passent sur une seconde ligne sous 760 px ; le header seated utilise son repli vertical sous 900 px. Sous 620 px, le bloc vital utilise deux colonnes ; le bloc Combat empile les jauges, les quatre états de vol et la grille de puissance, qui reste en 3 × 3. Les jauges vitales détaillées existantes partagent cette échelle de couleurs, sans l’appliquer aux jauges techniques.
 
@@ -182,10 +187,13 @@ Dans Git Bash, depuis la racine du projet :
 
 ```bash
 npm ci
-npm test
-npm run test:backend
-npm run build:app
-python release/package_local.py
+npm run verify
+```
+
+`npm run verify` exécute le typage, les tests frontend et Rust, `rustfmt`, Clippy strict, l’audit npm et le build frontend. Pour reconstruire **et** vérifier le package complet, cette commande inclut déjà `verify` :
+
+```bash
+npm run verify:app
 ```
 
 Le build produit :
@@ -194,13 +202,23 @@ Le build produit :
 - `release/sc-monitoring-mvp.zip` ;
 - `release/sc-monitoring-mvp.sha256`.
 
-Le script de package ne publie et ne déploie rien. Pour régénérer les icônes originales sans dépendance d’imagerie :
+Le ZIP contient l’EXE, le README, `AGENTS.md`, les documents `docs/`, le README du prototype et les licences. Le script de package vérifie les entrées exactes, le CRC, le contenu archivé et le hash de l’EXE ; il ne publie et ne déploie rien. Pour régénérer les icônes originales sans dépendance d’imagerie :
 
 ```bash
 python release/generate_icons.py
 ```
 
 ## Vérifications effectuées
+
+### Lot de préparation courant
+
+- `npm run verify` : **145 tests frontend réussis dans 19 fichiers** et **48 tests Rust réussis**, avec typage TypeScript, `rustfmt --check`, Clippy strict, build frontend et **0 vulnérabilité npm**.
+- Contrats croisés vérifiés : fixture du snapshot v2 comparé à la sérialisation Rust, 13 commandes IPC identiques dans Rust et `api.ts`, destinations React/tray dans le même ordre, seuil `STALE` aligné, sélecteurs de grisement du header/workspace/footer et champs `ALLOWED_FIELDS` tous présents dans le catalogue SDK.
+- Tests DOM ajoutés pour le minuteur `STALE` entre deux polls, la conservation du contexte après erreur IPC, la récupération au poll suivant, les trois canaux d’erreur réglages/polling/actions, les retries dédiés et de l’écran de chargement, le grisement du header, du workspace et des alertes, la lisibilité de Connexion et la navigation clavier du menu.
+- Tests Rust ajoutés pour la récupération après header absent sans perte du contexte ou du contrat, le backoff des streams instables, les deux valeurs de `reconnect`, le timeout global du probe d’identifiant et la normalisation des titres/objectifs de contrat vides.
+- Les liens Markdown locaux ont été contrôlés et `git diff --check` ne signale aucune erreur.
+
+### Baseline initiale
 
 - `npm test` : **124 tests frontend réussis dans 15 fichiers**, y compris les deux cartes compactes de Connexion et leurs actions, l’absence de badge dans les headers, les couleurs du statut de Connexion, la version `1.0.0-beta.1` et le handle reçu ou vide dans la carte UEC, les cinq cartes de la vue A pied, les titres masqués, le solde UEC, le contrat sans sous-titre renseigné ou vide, les vues Quantique/Scanning/Combat, le routage EVA vers A pied et son header on foot, l’absence de l’accroche dans Réglages et le refus des anciennes routes Tourelle/Équipage, les trois modes de header et leurs exceptions, les huit instruments de vol, la conservation de zéro et les états absents/inconnus, les quatre voyants bleus/jaunes/rouges/gris, la distinction `ON`/`FLASHING`, les noms SDK complets, les deux jauges d’intégrité, les quatre états `VehicleFlightState`, leurs couleurs par statut et les neuf états `VehiclePowerState` du header Combat, les titres de cartes masqués, les couleurs `ON`/`OFF` et portes/verrouillage de la carte centrale partagée, les énumérations des portes et les seuils/`critical`/`N/D` de la jauge de boost, les sections VUES/APPLICATION du menu SC, les actions plein écran/Quitter, `READY`/`SPOOLING`, les bornes 90/50/30 % de Coque/Boucliers globaux, les quatre histogrammes directionnels et les valeurs absentes sans zéro inventé.
 - `npm run test:backend` : **37 tests Rust réussis**, y compris les mocks sans RPC d’action, le tray allowlisté et son libellé Scanning, la conservation de `intoxication`, l’inclusion du solde `uec`, les neuf booléens `VehiclePowerState`, les quatre champs `VehicleFlightState` avec leurs énumérations optionnelles, les énumérations des portes et les ratios/booléens du boost avec préservation des blocs absents, la conservation du handle vide ou reçu dans `context.player_name` avec exclusion des FPS et des champs génériques d’identité, et les routages Combat/Quantique : refus à pied, détection assis et priorité sur les rôles.

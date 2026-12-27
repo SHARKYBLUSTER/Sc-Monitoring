@@ -95,6 +95,7 @@ export interface MonitoringSnapshot {
   freshness: Freshness;
   frame_sequence: number | null;
   frame_age_ms: number | null;
+  last_progress_unix_ms: number | null;
   context: ContextSnapshot;
   fields: Record<string, FieldReading>;
   weapons: WeaponsSnapshot | null;
